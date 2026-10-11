@@ -166,6 +166,8 @@ function AppContent() {
              <div className="mt-4 flex flex-col items-center gap-1">
                 <span className="text-lg font-bold tracking-widest text-indigo-300">System_Initializing</span>
              </div>
+           </div>
+        </div>
     );
   }
 

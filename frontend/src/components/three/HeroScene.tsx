@@ -1,6 +1,6 @@
 import { useRef, useMemo } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
-import { Float, Stars } from '@react-three/drei'
+import { Float, Line, Stars } from '@react-three/drei'
 import * as THREE from 'three'
 
 function ParticleField() {
@@ -38,15 +38,11 @@ function ParticleField() {
       <bufferGeometry>
         <bufferAttribute
           attach="attributes-position"
-          count={count}
-          array={positions}
-          itemSize={3}
+          args={[positions, 3]}
         />
         <bufferAttribute
           attach="attributes-color"
-          count={count}
-          array={colors}
-          itemSize={3}
+          args={[colors, 3]}
         />
       </bufferGeometry>
       <pointsMaterial
@@ -130,16 +126,15 @@ function ConnectingLines() {
   return (
     <group ref={lines}>
       {lineData.map((line, i) => {
-        const points = [line.start, line.end]
-        const geometry = new THREE.BufferGeometry().setFromPoints(points)
         return (
-          <line key={i} geometry={geometry}>
-            <lineBasicMaterial
-              color="#00aaff"
-              transparent
-              opacity={0.15}
-            />
-          </line>
+          <Line
+            key={i}
+            points={[line.start, line.end]}
+            color="#00aaff"
+            transparent
+            opacity={0.15}
+            lineWidth={1}
+          />
         )
       })}
     </group>

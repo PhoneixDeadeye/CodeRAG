@@ -14,11 +14,7 @@ logger = logging.getLogger("CodeRAG.Celery")
 
 redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
-celery_app = Celery(
-    "coderag_worker",
-    broker=redis_url,
-    backend=redis_url
-)
+celery_app = Celery("coderag_worker", broker=redis_url, backend=redis_url)
 
 celery_app.conf.update(
     task_serializer="json",
@@ -28,6 +24,7 @@ celery_app.conf.update(
     enable_utc=True,
 )
 
+
 def run_async(coro):
     loop = asyncio.new_event_loop()
     try:
@@ -35,10 +32,13 @@ def run_async(coro):
     finally:
         loop.close()
 
+
 async def _update_status(repo_id: str, status: str):
     async with AsyncSessionLocal() as db:
         try:
-            result = await db.execute(select(Repository).where(Repository.id == repo_id))
+            result = await db.execute(
+                select(Repository).where(Repository.id == repo_id)
+            )
             repo = result.scalar_one_or_none()
             if repo:
                 repo.status = status
@@ -48,22 +48,25 @@ async def _update_status(repo_id: str, status: str):
             logger.error(f"Failed to update repo {repo_id} status to {status}: {e}")
             await db.rollback()
 
+
 @celery_app.task(bind=True)
-def ingest_repo_task(self, repo_id: str, url: str, local_path: str, force_reindex: bool):
+def ingest_repo_task(
+    self, repo_id: str, url: str, local_path: str, force_reindex: bool
+):
     """
     Celery task to ingest a repository asynchronously.
     """
     logger.info(f"[CELERY INGEST] Starting ingestion for repo {repo_id} from {url}")
-    
+
     try:
         run_async(_update_status(repo_id, "cloning"))
-        
+
         cache_path = os.path.join(os.path.dirname(local_path), "cache.json")
         stats_path = os.path.join(os.path.dirname(local_path), "stats.json")
         os.makedirs(os.path.dirname(local_path), exist_ok=True)
 
         run_async(_update_status(repo_id, "indexing"))
-        
+
         chunks = ingest.load_and_index_repo(url, local_path, cache_path, force_reindex)
 
         if chunks is None:

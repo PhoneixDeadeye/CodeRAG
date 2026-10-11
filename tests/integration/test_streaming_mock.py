@@ -42,9 +42,9 @@ async def mock_streaming_client() -> AsyncClient:
         )
 
     app.dependency_overrides[get_db] = override_get_db
-    from app.services.auth import get_current_user
+    from app.services.auth import get_optional_user
 
-    app.dependency_overrides[get_current_user] = override_get_current_user
+    app.dependency_overrides[get_optional_user] = override_get_current_user
 
     # 3. Seed DB with a "Ready" Repository
     async with session_factory() as session:
@@ -106,7 +106,9 @@ async def test_streaming_happy_path(mock_streaming_client):
         yield {"answer": " World"}
         yield {"source_documents": [MockDocument("Source", {"source": "f.txt"})]}
 
-    mock_db = AsyncMock()
+    mock_db = MagicMock()
+    mock_db.execute = AsyncMock()
+    mock_db.commit = AsyncMock()
     mock_result = MagicMock()
     mock_result.scalars.return_value.first.return_value = None
     mock_db.execute.return_value = mock_result

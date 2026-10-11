@@ -97,7 +97,7 @@ def setup_logging(
     # File handler
     if log_to_file:
         file_handler = logging.handlers.RotatingFileHandler(
-            LOG_FILE, maxBytes=10*1024*1024, backupCount=5, encoding="utf-8"
+            LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"
         )
         file_handler.setLevel(numeric_level)
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import { motion } from 'framer-motion'
 import {
   PieChart, Pie, Cell,
@@ -6,7 +6,7 @@ import {
 } from 'recharts'
 import axios from 'axios'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const API = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || ''
 
 interface OverviewData {
   total_users: number
@@ -77,19 +77,13 @@ export default function AdminDashboard() {
   const [usage, setUsage] = useState<UsagePoint[]>([])
   const [users, setUsers] = useState<UserInfo[]>([])
   const [period, setPeriod] = useState<'7d' | '30d' | '90d'>('7d')
-  const [_loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [userSearch, setUserSearch] = useState('')
   const [selectedRole, setSelectedRole] = useState<string>('')
 
   const token = localStorage.getItem('token')
 
-  useEffect(() => {
-    fetchData()
-  }, [period])
-
-  async function fetchData() {
-    setLoading(true)
+  const fetchData = useCallback(async () => {
     setError(null)
     try {
       const headers = { Authorization: `Bearer ${token}` }
@@ -103,10 +97,12 @@ export default function AdminDashboard() {
       setUsers(usersRes.data.users || [])
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Failed to load analytics')
-    } finally {
-      setLoading(false)
     }
-  }
+  }, [period, token])
+
+  useEffect(() => {
+    fetchData()
+  }, [fetchData])
 
   const filteredUsers = useMemo(() => {
     return users.filter(u => {
@@ -250,7 +246,7 @@ export default function AdminDashboard() {
                 outerRadius={100}
                 paddingAngle={3}
                 dataKey="value"
-                label={({ name, value }: { name: string; value: number }) => `${name} (${value})`}
+                label={({ name, value }) => `${name ?? 'Unknown'} (${value ?? 0})`}
               >
                 {roleDistribution.map((_, i) => (
                   <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />

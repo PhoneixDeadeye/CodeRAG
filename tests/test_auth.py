@@ -12,7 +12,7 @@ async def test_register_new_user(client: TestClient):
     """Test successful user registration."""
     response = await client.post(
         "/api/v1/auth/register",
-        json={"email": "newuser@example.com", "password": "securepassword123"},
+        json={"email": "newuser@example.com", "password": "SecurePassword123!"},
     )
     assert response.status_code == 200
     data = response.json()
@@ -26,13 +26,13 @@ async def test_register_duplicate_email(client: TestClient):
     # First registration
     await client.post(
         "/api/v1/auth/register",
-        json={"email": "duplicate@example.com", "password": "password123"},
+        json={"email": "duplicate@example.com", "password": "Password123!"},
     )
 
     # Duplicate registration should fail
     response = await client.post(
         "/api/v1/auth/register",
-        json={"email": "duplicate@example.com", "password": "differentpassword"},
+        json={"email": "duplicate@example.com", "password": "DifferentPassword123!"},
     )
     assert response.status_code == 400
     assert "already registered" in response.json()["detail"].lower()
@@ -64,13 +64,13 @@ async def test_login_success(client: TestClient):
     # Register first
     await client.post(
         "/api/v1/auth/register",
-        json={"email": "logintest@example.com", "password": "testpassword123"},
+        json={"email": "logintest@example.com", "password": "TestPassword123!"},
     )
 
     # Login
     response = await client.post(
         "/api/v1/auth/login",
-        data={"username": "logintest@example.com", "password": "testpassword123"},
+        data={"username": "logintest@example.com", "password": "TestPassword123!"},
     )
     assert response.status_code == 200
     data = response.json()
@@ -121,7 +121,7 @@ async def test_refresh_token_rotation(client: TestClient):
     """Refresh endpoint rotates refresh token and returns a new one."""
     register_response = await client.post(
         "/api/v1/auth/register",
-        json={"email": "refresh@example.com", "password": "securepassword123"},
+        json={"email": "refresh@example.com", "password": "SecurePassword123!"},
     )
     assert register_response.status_code == 200
     first_refresh = register_response.json()["refresh_token"]
@@ -139,7 +139,7 @@ async def test_refresh_token_reuse_is_blocked(client: TestClient):
     """Old refresh token should be rejected after rotation."""
     register_response = await client.post(
         "/api/v1/auth/register",
-        json={"email": "reuse@example.com", "password": "securepassword123"},
+        json={"email": "reuse@example.com", "password": "SecurePassword123!"},
     )
     assert register_response.status_code == 200
     old_refresh = register_response.json()["refresh_token"]
@@ -160,7 +160,7 @@ async def test_logout_revokes_refresh_token(client: TestClient):
     """Logout endpoint revokes refresh token and prevents future refresh calls."""
     register_response = await client.post(
         "/api/v1/auth/register",
-        json={"email": "logout@example.com", "password": "securepassword123"},
+        json={"email": "logout@example.com", "password": "SecurePassword123!"},
     )
     assert register_response.status_code == 200
     token_data = register_response.json()

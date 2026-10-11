@@ -21,7 +21,7 @@ async def test_auth_flow(client: AsyncClient):
     # 1. Register
     response = await client.post(
         "/api/v1/auth/register",
-        json={"email": "integration@example.com", "password": "securepassword123"},
+        json={"email": "integration@example.com", "password": "SecurePassword123!"},
     )
     assert response.status_code == 200
     data = response.json()
@@ -32,7 +32,7 @@ async def test_auth_flow(client: AsyncClient):
     # 2. Login
     response = await client.post(
         "/api/v1/auth/login",
-        data={"username": "integration@example.com", "password": "securepassword123"},
+        data={"username": "integration@example.com", "password": "SecurePassword123!"},
     )
     assert response.status_code == 200
     data = response.json()
@@ -75,6 +75,7 @@ async def test_ingest_endpoint(client: AsyncClient):
 @pytest.mark.asyncio
 async def test_chat_endpoint(client: AsyncClient):
     """Test chat endpoint with mocked RAG engine."""
+    guest_headers = {"X-Guest-Session-ID": "test-guest-session"}
     with patch("app.services.rag_engine.get_cached_qa_chain") as mock_get_chain:
         mock_chain = MagicMock()
         mock_chain.invoke.return_value = {
@@ -97,6 +98,7 @@ async def test_chat_endpoint(client: AsyncClient):
                     "repo_url": "https://github.com/example/repo",
                     "force_reindex": False,
                 },
+                headers=guest_headers,
             )
             repo_id = ingest_resp.json()["repo_id"]
 
@@ -116,7 +118,9 @@ async def test_chat_endpoint(client: AsyncClient):
                 await db.commit()
 
         response = await client.post(
-            "/api/v1/chat", json={"query": "Hello", "repo_id": repo_id}
+            "/api/v1/chat",
+            json={"query": "Hello", "repo_id": repo_id},
+            headers=guest_headers,
         )
 
         assert response.status_code == 200

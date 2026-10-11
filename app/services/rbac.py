@@ -13,17 +13,20 @@ from app.services.auth import get_current_user
 
 logger = logging.getLogger(__name__)
 
-# Role hierarchy — higher index = more permissions
+# Organization roles are stored in lowercase. Keep this list and all checks
+# canonical so a typo or legacy casing cannot accidentally grant access.
 ROLE_HIERARCHY = {
-    "Guest": 0,
-    "User": 1,
-    "Admin": 2,
+    "guest": 0,
+    "viewer": 1,
+    "member": 2,
+    "admin": 3,
+    "owner": 4,
 }
 
 
 def get_role_level(role: str) -> int:
     """Get numeric level for a role. Unknown roles get -1."""
-    return ROLE_HIERARCHY.get(role, -1)
+    return ROLE_HIERARCHY.get((role or "").lower(), -1)
 
 
 def require_role(*allowed_roles: str):
@@ -37,15 +40,18 @@ def require_role(*allowed_roles: str):
         async def endpoint(user: User = Depends(require_role("admin"))):
             ...
     """
-    min_role_level = min(get_role_level(r) for r in allowed_roles)
+    normalized_allowed_roles = {role.lower() for role in allowed_roles}
+    if not normalized_allowed_roles.issubset(ROLE_HIERARCHY):
+        raise ValueError(f"Unknown role requested: {allowed_roles}")
 
     async def _check_role(
         current_user: User = Depends(get_current_user),
     ) -> User:
-        user_role = getattr(current_user, "organization_role", "member") or "member"
-        user_level = get_role_level(user_role)
+        user_role = (
+            getattr(current_user, "organization_role", "member") or "member"
+        ).lower()
 
-        if user_level < min_role_level and user_role not in allowed_roles:
+        if user_role not in normalized_allowed_roles:
             logger.warning(
                 f"RBAC denied: user={current_user.id} role={user_role} "
                 f"required={allowed_roles}"

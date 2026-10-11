@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db, User, Repository
-from app.services.auth import get_optional_user
+from app.services.auth import get_guest_session_id, get_optional_user
 from app.core.config import settings
 from app.core.utils import validate_safe_path, generate_github_link
 from pydantic import BaseModel, field_validator
@@ -170,12 +170,15 @@ def scan_repo_symbols(repo_path: str) -> Dict[str, Any]:
 
 # -- Helpers for Guest Access --
 async def get_repo_for_user_or_guest(
-    repo_id: Optional[str], user: Optional[User], db: AsyncSession
+    repo_id: Optional[str],
+    user: Optional[User],
+    guest_session_id: Optional[str],
+    db: AsyncSession,
 ) -> Optional[Repository]:
     """
     Get repository based on user context.
     - Authenticated: User's repos only
-    - Guest: Any ready repository
+    - Guest: repositories created by the same guest session only
     """
     if user:
         # Authenticated user - their repos only
@@ -193,22 +196,17 @@ async def get_repo_for_user_or_guest(
             .order_by(Repository.updated_at.desc())
         )
         return result.scalars().first()
-    else:
-        # Guest - any ready repository
-        if repo_id:
-            result = await db.execute(
-                select(Repository).filter(
-                    Repository.id == repo_id, Repository.status == "ready"
-                )
-            )
-            return result.scalars().first()
+    if not guest_session_id:
+        return None
 
-        result = await db.execute(
-            select(Repository)
-            .filter(Repository.status == "ready")
-            .order_by(Repository.updated_at.desc())
-        )
-        return result.scalars().first()
+    stmt = select(Repository).where(Repository.user_id == guest_session_id)
+    if repo_id:
+        stmt = stmt.where(Repository.id == repo_id)
+    else:
+        stmt = stmt.order_by(Repository.updated_at.desc())
+
+    result = await db.execute(stmt)
+    return result.scalars().first()
 
 
 # -- Endpoints --
@@ -217,13 +215,14 @@ async def get_file_tree(
     repo_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
+    guest_session_id: Optional[str] = Depends(get_guest_session_id),
 ):
     """
     Retrieve the file tree structure for a repository.
     Works for both authenticated users and guests.
     Uses caching for improved performance.
     """
-    repo = await get_repo_for_user_or_guest(repo_id, user, db)
+    repo = await get_repo_for_user_or_guest(repo_id, user, guest_session_id, db)
 
     if not repo:
         # For guests, return empty tree if no repo exists yet
@@ -292,12 +291,13 @@ async def get_file_content(
     repo_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
+    guest_session_id: Optional[str] = Depends(get_guest_session_id),
 ):
     """
     Retrieve the content of a specific file.
     Works for both authenticated users and guests.
     """
-    repo = await get_repo_for_user_or_guest(repo_id, user, db)
+    repo = await get_repo_for_user_or_guest(repo_id, user, guest_session_id, db)
 
     if not repo:
         raise HTTPException(status_code=404, detail="Repo not found")
@@ -333,9 +333,10 @@ async def get_diff(
     request: DiffRequest,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
+    guest_session_id: Optional[str] = Depends(get_guest_session_id),
 ):
     """Compute difference between two files or versions."""
-    repo = await get_repo_for_user_or_guest(request.repo_id, user, db)
+    repo = await get_repo_for_user_or_guest(request.repo_id, user, guest_session_id, db)
     if not repo:
         raise HTTPException(status_code=404, detail="Repo not found")
 
@@ -363,9 +364,10 @@ async def get_symbols(
     repo_id: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
+    guest_session_id: Optional[str] = Depends(get_guest_session_id),
 ):
     """Extract and list code symbols (classes, functions) from the repository."""
-    repo = await get_repo_for_user_or_guest(repo_id, user, db)
+    repo = await get_repo_for_user_or_guest(repo_id, user, guest_session_id, db)
     if not repo:
         return {"files": [], "symbols": []}
 
@@ -387,9 +389,10 @@ async def global_search(
     request: SearchRequest,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
+    guest_session_id: Optional[str] = Depends(get_guest_session_id),
 ):
     """Perform a global text or regex search across the repository."""
-    repo = await get_repo_for_user_or_guest(request.repo_id, user, db)
+    repo = await get_repo_for_user_or_guest(request.repo_id, user, guest_session_id, db)
 
     if not repo or not repo.local_path or not os.path.exists(repo.local_path):
         return {"results": []}
@@ -465,9 +468,10 @@ async def analyze_dependencies(
     request: DepRequest,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
+    guest_session_id: Optional[str] = Depends(get_guest_session_id),
 ):
     """Analyze imports and dependencies for a specific file."""
-    repo = await get_repo_for_user_or_guest(request.repo_id, user, db)
+    repo = await get_repo_for_user_or_guest(request.repo_id, user, guest_session_id, db)
 
     if not repo:
         raise HTTPException(status_code=404, detail="Repo not found")

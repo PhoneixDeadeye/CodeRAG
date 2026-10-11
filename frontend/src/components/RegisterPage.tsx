@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { validatePassword } from '../lib/passwordPolicy';
 
 export function RegisterPage({ onLoginClick }: { onLoginClick: () => void }) {
     const { register } = useAuth();
@@ -13,6 +14,10 @@ export function RegisterPage({ onLoginClick }: { onLoginClick: () => void }) {
         e.preventDefault();
         if (password !== confirmPassword) {
             return setError("Passwords do not match");
+        }
+        const passwordError = validatePassword(password);
+        if (passwordError) {
+            return setError(passwordError);
         }
         setError('');
         setLoading(true);
@@ -59,7 +64,7 @@ export function RegisterPage({ onLoginClick }: { onLoginClick: () => void }) {
                         <input
                             type="password"
                             required
-                            minLength={6}
+                            minLength={10}
                             className="w-full px-3 py-2 bg-[#0D1117] border border-gray-700 rounded focus:outline-none focus:border-blue-500 text-white"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
@@ -70,11 +75,12 @@ export function RegisterPage({ onLoginClick }: { onLoginClick: () => void }) {
                         <input
                             type="password"
                             required
-                            minLength={6}
+                            minLength={10}
                             className="w-full px-3 py-2 bg-[#0D1117] border border-gray-700 rounded focus:outline-none focus:border-blue-500 text-white"
                             value={confirmPassword}
                             onChange={(e) => setConfirmPassword(e.target.value)}
                         />
+                        <p className="mt-1 text-xs text-gray-500">10+ characters with uppercase, lowercase, number, and special character.</p>
                     </div>
                     <button
                         type="submit"

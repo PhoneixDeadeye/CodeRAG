@@ -13,10 +13,9 @@ async def resolve_chat_repo(
     """
     Resolve the repository to use for a chat session.
 
-    Priority:
-    1. Explicit repo_id (if owned by user or guest, or valid public/ready)
-    2. Most recently updated repo for the user/guest
-    3. Any ready repo (fallback/demo mode)
+    A repository is only accessible to its authenticated owner or the guest
+    session that created it. There is deliberately no public/demo fallback:
+    repositories can contain private source code and secrets.
     """
     # 1. Explicit Repo ID
     if repo_id:
@@ -32,38 +31,9 @@ async def resolve_chat_repo(
                 return repo
 
         elif guest_session_id:
-            # Guest must own the repo OR it must be a "public" ready repo?
-            # Existing logic was strict on ownership for guest if created by guest,
-            # but allowed finding *any* ready repo if not found?
-            # Let's check logic from streaming.py:
-            # - Check ownership
-            # - If not found, check if it's "ready" (implies public/demo repo access?)
-
             result = await db.execute(
                 select(Repository).filter(
                     Repository.id == repo_id, Repository.user_id == guest_session_id
-                )
-            )
-            repo = result.scalars().first()
-            if repo:
-                return repo
-
-            # Fallback: Allow guest to access any 'ready' repo by ID?
-            # The streaming.py logic allowed this.
-            result = await db.execute(
-                select(Repository).filter(
-                    Repository.id == repo_id, Repository.status == "ready"
-                )
-            )
-            repo = result.scalars().first()
-            if repo:
-                return repo
-
-        else:
-            # Anonymous/Public Access by ID
-            result = await db.execute(
-                select(Repository).filter(
-                    Repository.id == repo_id, Repository.status == "ready"
                 )
             )
             repo = result.scalars().first()
@@ -94,10 +64,4 @@ async def resolve_chat_repo(
         if repo:
             return repo
 
-    # 4. Fallback: Any Ready Repo (Demo Mode)
-    result = await db.execute(
-        select(Repository)
-        .filter(Repository.status == "ready")
-        .order_by(Repository.updated_at.desc())
-    )
-    return result.scalars().first()
+    return None

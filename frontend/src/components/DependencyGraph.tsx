@@ -12,7 +12,6 @@ import ReactFlow, {
     MiniMap,
     BackgroundVariant,
 } from 'reactflow';
-// @ts-ignore - CSS import handled by Vite bundler, not TypeScript
 import 'reactflow/dist/style.css';
 import {
     X, RefreshCw, Crosshair,

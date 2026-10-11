@@ -5,7 +5,7 @@ Enables users to connect their GitHub account for private repo access.
 
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 from urllib.parse import urlencode
 
@@ -22,17 +22,62 @@ from app.core.database import (
     GitHubToken,
     generate_uuid,
 )
+from app.core.encryption import encrypt_token
 from app.services.auth import get_current_user, create_access_token
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth/github", tags=["GitHub OAuth"])
 
-# In-memory state store for CSRF protection (use Redis in production)
+# ---------------------------------------------------------------------------
+# In-memory stores with expiry and capacity cap.
+# Production deployments should replace these with Redis.
+# ---------------------------------------------------------------------------
+_OAUTH_STATE_TTL = timedelta(minutes=10)
+_MAX_STATES = 1000
 _oauth_states: dict[str, dict] = {}
+
+# One-time authorization codes returned to the frontend instead of JWTs.
+_AUTH_CODE_TTL = timedelta(minutes=2)
+_MAX_CODES = 1000
+_auth_codes: dict[str, dict] = {}
 
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
 GITHUB_USER_URL = "https://api.github.com/user"
+
+
+def _evict_expired(store: dict, ttl_key: str = "created_at") -> None:
+    """Remove entries older than their TTL and enforce capacity."""
+    now = datetime.now(timezone.utc)
+    expired = [k for k, v in store.items() if v.get("expires_at", now) <= now]
+    for k in expired:
+        del store[k]
+
+
+def _add_state(state: str, data: dict) -> None:
+    _evict_expired(_oauth_states)
+    if len(_oauth_states) >= _MAX_STATES:
+        oldest = min(
+            _oauth_states,
+            key=lambda k: _oauth_states[k].get(
+                "expires_at", datetime.min.replace(tzinfo=timezone.utc)
+            ),
+        )
+        del _oauth_states[oldest]
+    _oauth_states[state] = data
+
+
+def _add_code(code: str, data: dict) -> None:
+    _evict_expired(_auth_codes)
+    if len(_auth_codes) >= _MAX_CODES:
+        oldest = min(
+            _auth_codes,
+            key=lambda k: _auth_codes[k].get(
+                "expires_at", datetime.min.replace(tzinfo=timezone.utc)
+            ),
+        )
+        del _auth_codes[oldest]
+    _auth_codes[code] = data
 
 
 @router.get("/login")
@@ -47,10 +92,15 @@ async def github_login(
         )
 
     state = secrets.token_urlsafe(32)
-    _oauth_states[state] = {
-        "user_id": current_user.id if current_user else None,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
+    now = datetime.now(timezone.utc)
+    _add_state(
+        state,
+        {
+            "user_id": current_user.id if current_user else None,
+            "created_at": now.isoformat(),
+            "expires_at": now + _OAUTH_STATE_TTL,
+        },
+    )
 
     params = {
         "client_id": settings.GITHUB_CLIENT_ID,
@@ -72,7 +122,8 @@ async def github_callback(
     if not settings.GITHUB_CLIENT_ID or not settings.GITHUB_CLIENT_SECRET:
         raise HTTPException(status_code=501, detail="GitHub OAuth is not configured.")
 
-    # Verify state for CSRF protection
+    # Verify state for CSRF protection (also enforces TTL)
+    _evict_expired(_oauth_states)
     state_data = _oauth_states.pop(state, None)
     if not state_data:
         raise HTTPException(status_code=400, detail="Invalid or expired OAuth state")
@@ -151,6 +202,7 @@ async def github_callback(
             else:
                 # Create new user
                 from passlib.context import CryptContext
+
                 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
                 user = User(
@@ -163,27 +215,56 @@ async def github_callback(
                 )
                 db.add(user)
 
-    # Store GitHub token
+    # Store GitHub token — encrypted at rest
     github_token = GitHubToken(
         id=generate_uuid(),
         user_id=user.id,
-        encrypted_access_token=access_token,  # In production, encrypt with Fernet
+        encrypted_access_token=encrypt_token(access_token),
         github_username=github_username,
         scopes=token_data.get("scope", ""),
     )
     db.add(github_token)
     await db.commit()
 
-    # Generate JWT for the user
+    # Generate a short-lived, single-use authorization code.
+    # The frontend exchanges this code for a JWT via the /exchange endpoint.
+    # This avoids placing sensitive JWTs directly in the browser URL bar.
+    auth_code = secrets.token_urlsafe(48)
     jwt_token = create_access_token(data={"sub": user.email})
+    now = datetime.now(timezone.utc)
+    _add_code(
+        auth_code,
+        {
+            "jwt": jwt_token,
+            "expires_at": now + _AUTH_CODE_TTL,
+        },
+    )
 
     logger.info(f"GitHub OAuth completed for user {user.id} ({github_username})")
 
-    # Redirect to frontend with token
-    frontend_url = settings.CORS_ORIGINS[0] if settings.CORS_ORIGINS else "http://localhost:5173"
-    return RedirectResponse(
-        url=f"{frontend_url}/auth/callback?token={jwt_token}&github=true"
+    frontend_url = (
+        settings.CORS_ORIGINS[0] if settings.CORS_ORIGINS else "http://localhost:5173"
     )
+    return RedirectResponse(
+        url=f"{frontend_url}/auth/callback?code={auth_code}&github=true"
+    )
+
+
+@router.post("/exchange")
+async def exchange_code(code: str = Query(...)):
+    """Exchange a one-time authorization code for a JWT.
+
+    This allows the OAuth callback to redirect with a short-lived code
+    instead of placing the actual access token in the URL.
+    """
+    _evict_expired(_auth_codes)
+    entry = _auth_codes.pop(code, None)
+    if not entry:
+        raise HTTPException(
+            status_code=400, detail="Invalid or expired authorization code"
+        )
+
+    return {"access_token": entry["jwt"], "token_type": "bearer"}
 
 
 @router.get("/status")

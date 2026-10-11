@@ -3,6 +3,8 @@ import { setAuthToken, login as apiLogin, register as apiRegister, mergeGuestSes
 import { getGuestSessionId, exportGuestDataForMerge, clearGuestSession, hasGuestData } from '../lib/guestSession';
 import { logger } from '../lib/logger';
 
+const apiOrigin = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || '';
+
 export interface User {
     id: string;
     email: string;
@@ -40,7 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const fetchMe = useCallback(async (authToken: string) => {
         try {
-            const response = await fetch('/api/auth/me', {
+            const response = await fetch(`${apiOrigin}/api/v1/auth/me`, {
                 headers: { 'Authorization': `Bearer ${authToken}` }
             });
             if (response.ok) {

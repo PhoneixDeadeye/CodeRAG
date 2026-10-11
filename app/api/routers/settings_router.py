@@ -17,6 +17,7 @@ from app.core.database import (
     generate_uuid,
 )
 from app.services.auth import get_current_user
+from app.services.permissions import hash_api_key
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/settings", tags=["Settings"])
@@ -86,7 +87,9 @@ async def get_profile(
         github_id=current_user.github_id,
         avatar_url=current_user.avatar_url,
         preferred_llm_provider=current_user.preferred_llm_provider or "gemini",
-        created_at=current_user.created_at.isoformat() if current_user.created_at else None,
+        created_at=current_user.created_at.isoformat()
+        if current_user.created_at
+        else None,
     )
 
 
@@ -120,7 +123,9 @@ async def update_profile(
         github_id=current_user.github_id,
         avatar_url=current_user.avatar_url,
         preferred_llm_provider=current_user.preferred_llm_provider or "gemini",
-        created_at=current_user.created_at.isoformat() if current_user.created_at else None,
+        created_at=current_user.created_at.isoformat()
+        if current_user.created_at
+        else None,
     )
 
 
@@ -171,7 +176,7 @@ async def list_api_keys(
         APIKeyResponse(
             id=k.id,
             name=k.name,
-            key_preview=f"{k.key[:8]}...{k.key[-4:]}" if len(k.key) > 12 else "****",
+            key_preview="cr_••••••••",
             is_revoked=k.is_revoked,
             created_at=k.created_at.isoformat() if k.created_at else None,
             expires_at=k.expires_at.isoformat() if k.expires_at else None,
@@ -194,7 +199,7 @@ async def create_api_key(
 
     api_key = APIKey(
         id=generate_uuid(),
-        key=raw_key,
+        key=hash_api_key(raw_key),
         user_id=current_user.id,
         organization_id=current_user.organization_id,
         name=body.name,

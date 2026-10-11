@@ -17,7 +17,7 @@ function ParticleSwarm() {
     return pos;
   }, [particleCount]);
 
-  useFrame((state) => {
+  useFrame(() => {
     if (ref.current) {
       ref.current.rotation.x -= 0.0005;
       ref.current.rotation.y -= 0.001;

@@ -109,7 +109,12 @@ async def create_session(
         if repo:
             repo_id = repo.id
 
-    new_session = ChatSession(user_id=user.id, repo_id=repo_id, name=session.name)
+    new_session = ChatSession(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        repo_id=repo_id,
+        name=session.name,
+    )
     try:
         db.add(new_session)
         await db.commit()
@@ -209,7 +214,9 @@ async def add_session_message(
         await db.commit()
     except Exception:
         await db.rollback()
-        raise HTTPException(status_code=500, detail="Failed to save message. Please try again.")
+        raise HTTPException(
+            status_code=500, detail="Failed to save message. Please try again."
+        )
     return {"status": "success"}
 
 

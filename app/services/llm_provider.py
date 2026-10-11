@@ -132,6 +132,7 @@ class OpenAIProvider(BaseLLMProvider):
         if self._client is None:
             try:
                 import openai
+
                 self._client = openai.OpenAI(api_key=self.api_key)
             except ImportError:
                 raise ImportError("Install 'openai' package: pip install openai")
@@ -141,6 +142,7 @@ class OpenAIProvider(BaseLLMProvider):
         if self._async_client is None:
             try:
                 import openai
+
                 self._async_client = openai.AsyncOpenAI(api_key=self.api_key)
             except ImportError:
                 raise ImportError("Install 'openai' package: pip install openai")
@@ -202,6 +204,7 @@ class AnthropicProvider(BaseLLMProvider):
         if self._async_client is None:
             try:
                 import anthropic
+
                 self._async_client = anthropic.AsyncAnthropic(api_key=self.api_key)
             except ImportError:
                 raise ImportError("Install 'anthropic' package: pip install anthropic")

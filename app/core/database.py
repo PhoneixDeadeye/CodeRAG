@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     AsyncAttrs,
 )
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import AsyncGenerator
 import uuid
 import os
@@ -107,7 +107,9 @@ class User(Base):
     __tablename__ = "users"
 
     id = Column(String, primary_key=True, default=generate_uuid)
-    organization_id = Column(String, ForeignKey("organizations.id"), index=True, nullable=True)
+    organization_id = Column(
+        String, ForeignKey("organizations.id"), index=True, nullable=True
+    )
     email = Column(String, unique=True, index=True, nullable=False)
     hashed_password = Column(String, nullable=False)
     is_active = Column(Boolean, default=True)
@@ -115,7 +117,9 @@ class User(Base):
     role = Column(String, default="User")  # Admin, User, Guest
     github_id = Column(String, unique=True, nullable=True, index=True)
     avatar_url = Column(String, nullable=True)
-    preferred_llm_provider = Column(String, default="gemini")  # gemini, openai, anthropic
+    preferred_llm_provider = Column(
+        String, default="gemini"
+    )  # gemini, openai, anthropic
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     organization = relationship("Organization", back_populates="users")
@@ -137,7 +141,9 @@ class RefreshToken(Base):
     user_id = Column(String, ForeignKey("users.id"), nullable=False, index=True)
     token_hash = Column(String, nullable=False, unique=True, index=True)
     jti = Column(String, nullable=False, unique=True, index=True)
-    issued_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    issued_at = Column(
+        DateTime, default=lambda: datetime.now(timezone.utc), nullable=False
+    )
     expires_at = Column(DateTime, nullable=False, index=True)
     revoked_at = Column(DateTime, nullable=True, index=True)
     replaced_by_jti = Column(String, nullable=True)
@@ -151,7 +157,9 @@ class Repository(Base):
     __tablename__ = "repositories"
 
     id = Column(String, primary_key=True, default=generate_uuid)
-    organization_id = Column(String, ForeignKey("organizations.id"), index=True, nullable=True)
+    organization_id = Column(
+        String, ForeignKey("organizations.id"), index=True, nullable=True
+    )
     user_id = Column(String, ForeignKey("users.id"), index=True)
     name = Column(String)
     url = Column(String)
@@ -184,12 +192,18 @@ class ChatSession(Base):
     __tablename__ = "chat_sessions"
 
     id = Column(String, primary_key=True, default=generate_uuid)
-    organization_id = Column(String, ForeignKey("organizations.id"), index=True, nullable=True)
+    organization_id = Column(
+        String, ForeignKey("organizations.id"), index=True, nullable=True
+    )
     user_id = Column(String, ForeignKey("users.id"), index=True)
     repo_id = Column(String, ForeignKey("repositories.id"), nullable=True, index=True)
     name = Column(String)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
 
     organization = relationship("Organization", back_populates="sessions")
     user = relationship("User", back_populates="sessions")
@@ -218,7 +232,9 @@ class UsageLog(Base):
     __tablename__ = "usage_logs"
 
     id = Column(String, primary_key=True, default=generate_uuid)
-    organization_id = Column(String, ForeignKey("organizations.id"), index=True, nullable=True)
+    organization_id = Column(
+        String, ForeignKey("organizations.id"), index=True, nullable=True
+    )
     user_id = Column(String, ForeignKey("users.id"), index=True)
     event_type = Column(String)  # chat, ingest
     details = Column(String)
@@ -232,7 +248,9 @@ class Feedback(Base):
     __tablename__ = "feedback"
 
     id = Column(String, primary_key=True, default=generate_uuid)
-    organization_id = Column(String, ForeignKey("organizations.id"), index=True, nullable=True)
+    organization_id = Column(
+        String, ForeignKey("organizations.id"), index=True, nullable=True
+    )
     user_id = Column(String, ForeignKey("users.id"), index=True)
     question = Column(Text)
     answer = Column(Text)
@@ -248,8 +266,12 @@ class APIKey(Base):
     __tablename__ = "api_keys"
 
     id = Column(String, primary_key=True, default=generate_uuid)
+    # SHA-256 digest of the API key. The plaintext value is returned exactly
+    # once at creation time and is never persisted.
     key = Column(String, unique=True, index=True, nullable=False)
-    organization_id = Column(String, ForeignKey("organizations.id"), index=True, nullable=True)
+    organization_id = Column(
+        String, ForeignKey("organizations.id"), index=True, nullable=True
+    )
     user_id = Column(String, ForeignKey("users.id"), index=True)
     name = Column(String)
     is_revoked = Column(Boolean, default=False)
@@ -286,14 +308,22 @@ class Subscription(Base):
     __tablename__ = "subscriptions"
 
     id = Column(String, primary_key=True, default=generate_uuid)
-    organization_id = Column(String, ForeignKey("organizations.id"), index=True, nullable=True)
+    organization_id = Column(
+        String, ForeignKey("organizations.id"), index=True, nullable=True
+    )
     plan_id = Column(String, ForeignKey("subscription_plans.id"), index=True)
-    status = Column(String, default="active", index=True)  # active, canceled, past_due, trialing
+    status = Column(
+        String, default="active", index=True
+    )  # active, canceled, past_due, trialing
     stripe_subscription_id = Column(String, unique=True, nullable=True)
     current_period_start = Column(DateTime, nullable=True)
     current_period_end = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
 
     plan = relationship("SubscriptionPlan", back_populates="subscriptions")
     invoices = relationship("Invoice", back_populates="subscription")
@@ -303,11 +333,17 @@ class UsageMetric(Base):
     __tablename__ = "usage_metrics"
 
     id = Column(String, primary_key=True, default=generate_uuid)
-    organization_id = Column(String, ForeignKey("organizations.id"), index=True, nullable=True)
-    metric_type = Column(String, nullable=False, index=True)  # query, ingest, storage, token
+    organization_id = Column(
+        String, ForeignKey("organizations.id"), index=True, nullable=True
+    )
+    metric_type = Column(
+        String, nullable=False, index=True
+    )  # query, ingest, storage, token
     value = Column(Float, nullable=False, default=0)
     metadata_json = Column(JSON, nullable=True)
-    recorded_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    recorded_at = Column(
+        DateTime, default=lambda: datetime.now(timezone.utc), index=True
+    )
 
     organization = relationship("Organization", back_populates="usage_metrics")
 
@@ -316,10 +352,14 @@ class Invoice(Base):
     __tablename__ = "invoices"
 
     id = Column(String, primary_key=True, default=generate_uuid)
-    organization_id = Column(String, ForeignKey("organizations.id"), index=True, nullable=True)
+    organization_id = Column(
+        String, ForeignKey("organizations.id"), index=True, nullable=True
+    )
     subscription_id = Column(String, ForeignKey("subscriptions.id"), index=True)
     amount_cents = Column(Integer, nullable=False, default=0)
-    status = Column(String, default="draft", index=True)  # draft, open, paid, void, uncollectable
+    status = Column(
+        String, default="draft", index=True
+    )  # draft, open, paid, void, uncollectable
     stripe_invoice_id = Column(String, unique=True, nullable=True)
     period_start = Column(DateTime, nullable=True)
     period_end = Column(DateTime, nullable=True)
@@ -345,11 +385,13 @@ class GitHubToken(Base):
     repositories = relationship("Repository", back_populates="github_token")
 
 
-async def init_db():
-    """Initialize database tables."""
-    async with async_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    logger.info("Database tables initialized.")
+async def verify_database_connection() -> None:
+    """Verify the migration-managed database is reachable at application startup."""
+    from sqlalchemy import text
+
+    async with async_engine.connect() as connection:
+        await connection.execute(text("SELECT 1"))
+    logger.info("Database connection verified.")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
@@ -365,13 +407,18 @@ async def recover_stale_repos_async():
     """Reset stale repo statuses."""
     async with AsyncSessionLocal() as session:
         try:
-            # Update 'cloning' or 'indexing' -> 'failed'
-            # We need to construct an update statement
+            # Do not fail active Celery jobs during a rolling API restart. Only
+            # recover work that has had no status update for a full day.
             from sqlalchemy import update
+
+            stale_before = datetime.now(timezone.utc) - timedelta(days=1)
 
             stmt = (
                 update(Repository)
-                .where(Repository.status.in_(["cloning", "indexing"]))
+                .where(
+                    Repository.status.in_(["cloning", "indexing"]),
+                    Repository.updated_at < stale_before,
+                )
                 .values(status="failed")
             )
             await session.execute(stmt)

@@ -7,6 +7,7 @@
 import { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from './Toast';
+import { validatePassword } from '../lib/passwordPolicy';
 
 interface AuthModalProps {
     isOpen: boolean;
@@ -38,8 +39,9 @@ export function AuthModal({ isOpen, onClose, defaultTab = 'login', message }: Au
                     setIsLoading(false);
                     return;
                 }
-                if (password.length < 6) {
-                    setError('Password must be at least 6 characters');
+                const passwordError = validatePassword(password);
+                if (passwordError) {
+                    setError(passwordError);
                     setIsLoading(false);
                     return;
                 }
@@ -136,6 +138,7 @@ export function AuthModal({ isOpen, onClose, defaultTab = 'login', message }: Au
                             placeholder="••••••••"
                             required
                             autoComplete={activeTab === 'login' ? 'current-password' : 'new-password'}
+                            minLength={activeTab === 'register' ? 10 : undefined}
                         />
                     </div>
 
@@ -151,6 +154,7 @@ export function AuthModal({ isOpen, onClose, defaultTab = 'login', message }: Au
                                 required
                                 autoComplete="new-password"
                             />
+                            <small>10+ characters with uppercase, lowercase, number, and special character.</small>
                         </div>
                     )}
 

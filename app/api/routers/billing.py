@@ -183,11 +183,29 @@ async def subscribe(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Subscribe to a plan."""
+    """Subscribe to a plan.
+
+    Paid plans (price_cents > 0) require Stripe to be fully configured.
+    Without Stripe credentials only the free tier is available.
+    """
+    from app.core.config import settings as app_settings
+
     # Verify plan exists
     plan = await db.get(SubscriptionPlan, body.plan_id)
     if not plan:
         raise HTTPException(status_code=404, detail="Plan not found")
+
+    # Block paid plans when Stripe is not configured
+    if plan.price_cents > 0:
+        if not app_settings.STRIPE_SECRET_KEY or not app_settings.STRIPE_WEBHOOK_SECRET:
+            raise HTTPException(
+                status_code=501,
+                detail=(
+                    f"Paid plan '{plan.name}' requires Stripe integration which is not "
+                    "configured. Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, or "
+                    "select the Free plan."
+                ),
+            )
 
     # Check for existing active subscription
     existing = await db.scalar(
@@ -214,17 +232,19 @@ async def subscribe(
     db.add(subscription)
     await db.commit()
 
-    logger.info(
-        f"User {current_user.id} subscribed to plan {plan.name} ({plan.tier})"
-    )
+    logger.info(f"User {current_user.id} subscribed to plan {plan.name} ({plan.tier})")
 
     return SubscriptionResponse(
         id=subscription.id,
         plan_name=plan.name,
         tier=plan.tier,
         status=subscription.status,
-        current_period_start=subscription.current_period_start.isoformat() if subscription.current_period_start else None,
-        current_period_end=subscription.current_period_end.isoformat() if subscription.current_period_end else None,
+        current_period_start=subscription.current_period_start.isoformat()
+        if subscription.current_period_start
+        else None,
+        current_period_end=subscription.current_period_end.isoformat()
+        if subscription.current_period_end
+        else None,
     )
 
 
@@ -308,6 +328,10 @@ async def get_current_subscription(
         plan_name=plan.name,
         tier=plan.tier,
         status=sub.status,
-        current_period_start=sub.current_period_start.isoformat() if sub.current_period_start else None,
-        current_period_end=sub.current_period_end.isoformat() if sub.current_period_end else None,
+        current_period_start=sub.current_period_start.isoformat()
+        if sub.current_period_start
+        else None,
+        current_period_end=sub.current_period_end.isoformat()
+        if sub.current_period_end
+        else None,
     )

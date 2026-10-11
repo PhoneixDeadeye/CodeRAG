@@ -288,7 +288,9 @@ async def compare_commits(
         }
     except Exception as e:
         logger.error(f"Git diff error: {e}")
-        raise HTTPException(status_code=500, detail="Failed to compute diff. Please try again.")
+        raise HTTPException(
+            status_code=500, detail="Failed to compute diff. Please try again."
+        )
 
 
 @router.get("/file-history/{repo_id}")
@@ -333,4 +335,6 @@ async def get_file_history(
         }
     except Exception as e:
         logger.error(f"Git history error: {e}")
-        raise HTTPException(status_code=500, detail="Failed to get file history. Please try again.")
+        raise HTTPException(
+            status_code=500, detail="Failed to get file history. Please try again."
+        )

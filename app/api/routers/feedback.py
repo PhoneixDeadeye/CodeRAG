@@ -31,6 +31,7 @@ async def submit_feedback(
     Guest feedback is stored without user association.
     """
     new_feedback = Feedback(
+        organization_id=user.organization_id if user else None,
         user_id=user.id if user else None,
         question=feedback.question,
         answer=feedback.answer,

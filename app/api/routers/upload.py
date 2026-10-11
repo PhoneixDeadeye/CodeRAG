@@ -67,13 +67,16 @@ async def upload_file(
 
     try:
         content = bytearray()
-        chunk_size = 1024 * 1024 # 1MB chunks
+        chunk_size = 1024 * 1024  # 1MB chunks
         total_size = 0
-        
+
         while chunk := await file.read(chunk_size):
             total_size += len(chunk)
             if total_size > MAX_FILE_SIZE:
-                raise HTTPException(status_code=400, detail=f"File too large (max {MAX_FILE_SIZE // 1024 // 1024}MB)")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"File too large (max {MAX_FILE_SIZE // 1024 // 1024}MB)",
+                )
             content.extend(chunk)
 
         try:

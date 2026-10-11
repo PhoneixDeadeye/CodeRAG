@@ -7,7 +7,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.config import settings
-from app.core.database import get_db, User
+from app.core.database import APIKey, get_db, User
 import logging
 import hashlib
 import secrets
@@ -83,6 +83,52 @@ def get_password_hash(password: str) -> str:
     return pwd_context.hash(password)
 
 
+def hash_api_key(token: str) -> str:
+    """Return the lookup digest for an API key without storing plaintext."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def _get_user_for_token(token: str, db: AsyncSession) -> Optional[User]:
+    """Resolve a valid JWT or API key to an active user."""
+    if token.startswith("cr_"):
+        result = await db.execute(
+            select(APIKey).where(
+                APIKey.key.in_([hash_api_key(token), token]),
+                APIKey.is_revoked.is_(False),
+            )
+        )
+        api_key = result.scalar_one_or_none()
+        if not api_key:
+            return None
+
+        # One-time compatibility upgrade for keys created before hashed storage.
+        # The migration backfills these in bulk; this closes any gap for a
+        # database that was historically created via metadata.create_all().
+        if api_key.key == token:
+            api_key.key = hash_api_key(token)
+            await db.commit()
+
+        if api_key.expires_at:
+            expires_at = api_key.expires_at
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at <= datetime.now(timezone.utc):
+                return None
+
+        return await db.get(User, api_key.user_id)
+
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        email: Optional[str] = payload.get("sub")
+        if not email:
+            return None
+    except JWTError:
+        return None
+
+    result = await db.execute(select(User).filter(User.email == email))
+    return result.scalars().first()
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
     if expires_delta:
@@ -105,19 +151,8 @@ async def get_current_user(
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        email: str = payload.get("sub")
-        if email is None:
-            raise credentials_exception
-    except JWTError:
-        raise credentials_exception
-
-    # Async query
-    result = await db.execute(select(User).filter(User.email == email))
-    user = result.scalars().first()
-
-    if user is None:
+    user = await _get_user_for_token(token, db)
+    if user is None or not user.is_active:
         raise credentials_exception
     return user
 
@@ -135,18 +170,11 @@ async def get_optional_user(
     if not token:
         return None
 
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        email: Optional[str] = payload.get("sub")
-        if email:
-            # Async query
-            result = await db.execute(select(User).filter(User.email == email))
-            user = result.scalars().first()
-            return user
-    except JWTError:
-        # Invalid token, treat as guest
-        logger.debug("Invalid token provided, treating as guest")
+    user = await _get_user_for_token(token, db)
+    if user and user.is_active:
+        return user
 
+    logger.debug("Invalid token provided, treating as guest")
     return None
 
 

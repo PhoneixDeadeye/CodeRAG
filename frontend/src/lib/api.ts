@@ -2,8 +2,10 @@ import axios from 'axios';
 import { getGuestSessionId } from './guestSession';
 import { logger } from './logger';
 
+const apiOrigin = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || '';
+
 const api = axios.create({
-    baseURL: '/api/v1',
+    baseURL: `${apiOrigin}/api/v1`,
     timeout: 60000, // 60 second timeout to prevent indefinite hanging
 });
 
@@ -224,7 +226,7 @@ export const streamChatMessage = async (
         }
     }
 
-    const response = await fetch('/api/v1/chat/stream', {
+    const response = await fetch(`${apiOrigin}/api/v1/chat/stream`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -519,7 +521,7 @@ export interface AIHealthStatus {
  */
 export const checkBackendHealth = async (): Promise<HealthStatus> => {
     // Use direct axios call since health endpoint is not under /api/v1
-    const response = await axios.get<HealthStatus>('/health', { timeout: 5000 });
+    const response = await axios.get<HealthStatus>(`${apiOrigin}/health`, { timeout: 5000 });
     return response.data;
 };
 
@@ -528,6 +530,6 @@ export const checkBackendHealth = async (): Promise<HealthStatus> => {
  */
 export const checkAIHealth = async (): Promise<AIHealthStatus> => {
     // Use direct axios call since health endpoint is not under /api/v1
-    const response = await axios.get<AIHealthStatus>('/health/ai', { timeout: 15000 });
+    const response = await axios.get<AIHealthStatus>(`${apiOrigin}/health/ai`, { timeout: 15000 });
     return response.data;
 };

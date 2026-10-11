@@ -150,6 +150,61 @@ async def chat(
     else:
         logger.info("Anonymous chat request without guest session ID")
 
+    # --- MULTI-REPO MODE ---
+    repo_ids = request.get_repo_ids()
+    if user and request.repo_ids and len(repo_ids) > 1:
+        # Resolve each requested repo, verifying ownership
+        repos = []
+        for rid in repo_ids:
+            result = await db.execute(
+                select(Repository).filter(
+                    Repository.id == rid,
+                    Repository.user_id == user.id,
+                    Repository.status == "ready",
+                )
+            )
+            repo = result.scalars().first()
+            if repo:
+                repos.append(repo)
+
+        if not repos:
+            raise HTTPException(
+                status_code=400,
+                detail="None of the requested repositories are available.",
+            )
+
+        try:
+            multi_result = await query_multiple_repos(repos, request.query)
+            return ChatResponse(
+                answer=multi_result["answer"],
+                source_documents=[
+                    SourceDocument(
+                        page_content=doc.page_content,
+                        metadata=doc.metadata,
+                        github_link=generate_github_link(
+                            next(
+                                (
+                                    r.url
+                                    for r in repos
+                                    if r.id == doc.metadata.get("repo_id")
+                                ),
+                                "",
+                            ),
+                            doc.metadata.get("source", ""),
+                            doc.metadata.get("start_line", 0),
+                            doc.metadata.get("end_line", 0),
+                        ),
+                        repo_name=doc.metadata.get("repo_name"),
+                    )
+                    for doc in multi_result.get("source_documents", [])
+                ],
+                repos_queried=multi_result.get("repos_queried"),
+                is_guest=False,
+            )
+        except Exception as e:
+            logger.exception("Error during multi-repo chat")
+            raise_ai_service_error(e)
+
     # --- GUEST MODE ---
     if is_guest:
         repo = await resolve_chat_repo(db, None, guest_session_id, request.repo_id)
@@ -204,6 +259,7 @@ async def chat(
             repo_id = active_repo.id
 
         session = ChatSession(
+            organization_id=user.organization_id,
             user_id=user.id,
             repo_id=repo_id,
             name=f"Chat {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
@@ -231,7 +287,12 @@ async def chat(
     user_msg = ChatMessage(session_id=session.id, role="user", content=request.query)
     db.add(user_msg)
     try:
-        log = UsageLog(user_id=user.id, event_type="chat", details=f"Repo: {repo.name}")
+        log = UsageLog(
+            organization_id=user.organization_id,
+            user_id=user.id,
+            event_type="chat",
+            details=f"Repo: {repo.name}",
+        )
         db.add(log)
         await db.commit()
     except Exception:

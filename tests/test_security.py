@@ -20,38 +20,53 @@ class TestSSRFProtection:
     def test_allows_valid_github_https(self):
         url = "https://github.com/user/repo.git"
         with patch(
-            "app.core.security.socket.getaddrinfo", return_value=_addrinfo("140.82.121.3")
+            "app.core.security.socket.getaddrinfo",
+            return_value=_addrinfo("140.82.121.3"),
         ):
             result = validate_repo_url(url)
         assert result == url
 
     def test_blocks_localhost(self):
-        with patch("app.core.security.socket.getaddrinfo", return_value=_addrinfo("127.0.0.1")):
+        with patch(
+            "app.core.security.socket.getaddrinfo", return_value=_addrinfo("127.0.0.1")
+        ):
             with pytest.raises(ValueError, match="local/private network blocked"):
                 validate_repo_url("https://github.com/user/repo.git")
 
     def test_blocks_private_10_network(self):
-        with patch("app.core.security.socket.getaddrinfo", return_value=_addrinfo("10.0.0.1")):
+        with patch(
+            "app.core.security.socket.getaddrinfo", return_value=_addrinfo("10.0.0.1")
+        ):
             with pytest.raises(ValueError, match="local/private network blocked"):
                 validate_repo_url("https://github.com/user/repo.git")
 
     def test_blocks_private_172_network(self):
-        with patch("app.core.security.socket.getaddrinfo", return_value=_addrinfo("172.16.0.1")):
+        with patch(
+            "app.core.security.socket.getaddrinfo", return_value=_addrinfo("172.16.0.1")
+        ):
             with pytest.raises(ValueError, match="local/private network blocked"):
                 validate_repo_url("https://github.com/user/repo.git")
 
     def test_blocks_private_192_network(self):
-        with patch("app.core.security.socket.getaddrinfo", return_value=_addrinfo("192.168.1.1")):
+        with patch(
+            "app.core.security.socket.getaddrinfo",
+            return_value=_addrinfo("192.168.1.1"),
+        ):
             with pytest.raises(ValueError, match="local/private network blocked"):
                 validate_repo_url("https://github.com/user/repo.git")
 
     def test_blocks_loopback_127_range(self):
-        with patch("app.core.security.socket.getaddrinfo", return_value=_addrinfo("127.0.0.2")):
+        with patch(
+            "app.core.security.socket.getaddrinfo", return_value=_addrinfo("127.0.0.2")
+        ):
             with pytest.raises(ValueError, match="local/private network blocked"):
                 validate_repo_url("https://github.com/user/repo.git")
 
     def test_blocks_link_local(self):
-        with patch("app.core.security.socket.getaddrinfo", return_value=_addrinfo("169.254.0.1")):
+        with patch(
+            "app.core.security.socket.getaddrinfo",
+            return_value=_addrinfo("169.254.0.1"),
+        ):
             with pytest.raises(ValueError, match="local/private network blocked"):
                 validate_repo_url("https://github.com/user/repo.git")
 

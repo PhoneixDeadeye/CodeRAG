@@ -40,39 +40,47 @@ async def _generate_report():
 
     async with AsyncSessionLocal() as session:
         # Count queries in last 24h
-        query_count = await session.scalar(
-            select(func.count(UsageLog.id)).where(
-                UsageLog.event_type == "chat",
-                UsageLog.created_at >= day_ago,
+        query_count = (
+            await session.scalar(
+                select(func.count(UsageLog.id)).where(
+                    UsageLog.event_type == "chat",
+                    UsageLog.created_at >= day_ago,
+                )
             )
-        ) or 0
+            or 0
+        )
 
         # Count ingestions in last 24h
-        ingest_count = await session.scalar(
-            select(func.count(UsageLog.id)).where(
-                UsageLog.event_type == "ingest",
-                UsageLog.created_at >= day_ago,
+        ingest_count = (
+            await session.scalar(
+                select(func.count(UsageLog.id)).where(
+                    UsageLog.event_type == "ingest",
+                    UsageLog.created_at >= day_ago,
+                )
             )
-        ) or 0
+            or 0
+        )
 
         # Total users
-        total_users = await session.scalar(
-            select(func.count(User.id))
-        ) or 0
+        total_users = await session.scalar(select(func.count(User.id))) or 0
 
         # Total repos
-        total_repos = await session.scalar(
-            select(func.count(Repository.id)).where(
-                Repository.status == "ready"
+        total_repos = (
+            await session.scalar(
+                select(func.count(Repository.id)).where(Repository.status == "ready")
             )
-        ) or 0
+            or 0
+        )
 
         # Total messages in last 24h
-        total_messages = await session.scalar(
-            select(func.count(ChatMessage.id)).where(
-                ChatMessage.created_at >= day_ago,
+        total_messages = (
+            await session.scalar(
+                select(func.count(ChatMessage.id)).where(
+                    ChatMessage.created_at >= day_ago,
+                )
             )
-        ) or 0
+            or 0
+        )
 
         # Store aggregate metrics
         metrics = [

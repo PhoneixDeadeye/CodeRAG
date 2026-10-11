@@ -3,6 +3,8 @@ langchain==0.2.0
 langchain-community==0.2.0
 langchain-core==0.2.43
 langchain-google-genai==1.0.5
+langchain-openai==0.1.7
+langchain-anthropic==0.1.15
 langchain-qdrant==0.2.1
 qdrant-client==1.15.0
 
@@ -42,6 +44,7 @@ aiosqlite==0.21.0
 python-jose[cryptography]==3.5.0
 passlib[bcrypt]==1.7.4
 bcrypt==4.0.1
+cryptography==44.0.0
 
 # Resilience
 tenacity==8.5.0
@@ -67,4 +70,5 @@ opentelemetry-exporter-otlp==1.24.0
 cachetools==5.3.2
 celery==5.3.6
 redis==5.0.3
+
 

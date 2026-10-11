@@ -7,6 +7,7 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.llms import LLM
 from typing import Optional, List, Any
 
+
 # --- Mocks ---
 class MockEmbeddings(Embeddings):
     def embed_documents(self, texts):

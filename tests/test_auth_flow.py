@@ -60,7 +60,7 @@ class TestAuthFlow:
     async def test_register_new_user(self, real_auth_client: AsyncClient):
         response = await real_auth_client.post(
             "/api/v1/auth/register",
-            json={"email": "flow_test@example.com", "password": "testpassword123"},
+            json={"email": "flow_test@example.com", "password": "TestPassword123!"},
         )
         assert response.status_code == 200
         data = response.json()
@@ -71,22 +71,22 @@ class TestAuthFlow:
     async def test_register_duplicate_email_fails(self, real_auth_client: AsyncClient):
         await real_auth_client.post(
             "/api/v1/auth/register",
-            json={"email": "dupe@example.com", "password": "testpassword123"},
+            json={"email": "dupe@example.com", "password": "TestPassword123!"},
         )
         response = await real_auth_client.post(
             "/api/v1/auth/register",
-            json={"email": "dupe@example.com", "password": "differentpw"},
+            json={"email": "dupe@example.com", "password": "DifferentPassword123!"},
         )
         assert response.status_code == 400
 
     async def test_login_with_valid_credentials(self, real_auth_client: AsyncClient):
         await real_auth_client.post(
             "/api/v1/auth/register",
-            json={"email": "login_test@example.com", "password": "securepass123"},
+            json={"email": "login_test@example.com", "password": "SecurePassword123!"},
         )
         response = await real_auth_client.post(
             "/api/v1/auth/login",
-            data={"username": "login_test@example.com", "password": "securepass123"},
+            data={"username": "login_test@example.com", "password": "SecurePassword123!"},
         )
         assert response.status_code == 200
         data = response.json()
@@ -95,7 +95,7 @@ class TestAuthFlow:
     async def test_login_with_wrong_password_fails(self, real_auth_client: AsyncClient):
         await real_auth_client.post(
             "/api/v1/auth/register",
-            json={"email": "wrongpw@example.com", "password": "correctpass"},
+            json={"email": "wrongpw@example.com", "password": "CorrectPassword123!"},
         )
         response = await real_auth_client.post(
             "/api/v1/auth/login",
@@ -108,7 +108,7 @@ class TestAuthFlow:
     ):
         reg = await real_auth_client.post(
             "/api/v1/auth/register",
-            json={"email": "protected@example.com", "password": "securepass123"},
+            json={"email": "protected@example.com", "password": "SecurePassword123!"},
         )
         token = reg.json()["access_token"]
         # /api/v1/sessions requires get_current_user (not optional)
@@ -127,7 +127,7 @@ class TestAuthFlow:
     async def test_refresh_token_flow(self, real_auth_client: AsyncClient):
         reg = await real_auth_client.post(
             "/api/v1/auth/register",
-            json={"email": "refresh@example.com", "password": "securepass123"},
+            json={"email": "refresh@example.com", "password": "SecurePassword123!"},
         )
         data = reg.json()
         refresh_token = data.get("refresh_token")

@@ -1,6 +1,7 @@
 import { useRef, useMemo, useState, useCallback } from 'react'
-import { Canvas, useFrame, ThreeEvent } from '@react-three/fiber'
-import { Float, Text, OrbitControls } from '@react-three/drei'
+import { Canvas, useFrame } from '@react-three/fiber'
+import type { ThreeEvent } from '@react-three/fiber'
+import { Float, Line, Text, OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 
 interface GraphNode {
@@ -111,15 +112,15 @@ function GraphEdges({ nodes }: { nodes: GraphNode[] }) {
   return (
     <group>
       {edges.map((edge, i) => {
-        const geometry = new THREE.BufferGeometry().setFromPoints([edge.from, edge.to])
         return (
-          <line key={i} geometry={geometry}>
-            <lineBasicMaterial
-              color="#1a4a7a"
-              transparent
-              opacity={0.3}
-            />
-          </line>
+          <Line
+            key={i}
+            points={[edge.from, edge.to]}
+            color="#1a4a7a"
+            transparent
+            opacity={0.3}
+            lineWidth={1}
+          />
         )
       })}
     </group>

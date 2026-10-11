@@ -2,7 +2,12 @@ import os
 import time
 import logging
 import json
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+from tenacity import (
+    retry,
+    stop_after_attempt,
+    wait_exponential,
+    retry_if_exception_type,
+)
 import traceback
 from typing import List, Optional, Any, Dict
 from langchain_google_genai import GoogleGenerativeAI, GoogleGenerativeAIEmbeddings
@@ -292,6 +297,10 @@ _qa_chain_cache = TTLCache(maxsize=10, ttl=3600)
 def get_cached_qa_chain(collection_name: str) -> Optional[ConversationalRetrievalChain]:
     """
     Get QA chain with caching for performance.
+
+    IMPORTANT: The returned chain has a **fresh** ConversationBufferWindowMemory
+    that is safe to use from a single request.  The expensive retriever
+    pipeline (Qdrant + BM25 + cross-encoder) is cached; memory is not.
     """
     if not collection_name:
         return None
@@ -302,7 +311,9 @@ def get_cached_qa_chain(collection_name: str) -> Optional[ConversationalRetrieva
     # Check cache
     if cache_key in _qa_chain_cache:
         logger.debug(f"[CACHE_HIT] QA chain cache hit for {collection_name}")
-        return _qa_chain_cache[cache_key]
+        cached_chain = _qa_chain_cache[cache_key]
+        # Return a copy with fresh memory so concurrent requests don't share state
+        return _clone_chain_with_fresh_memory(cached_chain)
 
     logger.debug(f"[CACHE_MISS] QA chain cache miss for {collection_name}")
 
@@ -310,8 +321,27 @@ def get_cached_qa_chain(collection_name: str) -> Optional[ConversationalRetrieva
     chain = get_qa_chain(collection_name)
     if chain:
         _qa_chain_cache[cache_key] = chain
+        # Return a copy with fresh memory for the caller
+        return _clone_chain_with_fresh_memory(chain)
 
     return chain
+
+
+def _clone_chain_with_fresh_memory(
+    chain: ConversationalRetrievalChain,
+) -> ConversationalRetrievalChain:
+    """Clone a chain and replace its memory with a fresh instance.
+
+    This ensures that each request gets its own mutable memory buffer
+    instead of sharing the one embedded in the cached chain.
+    """
+    fresh_memory = ConversationBufferWindowMemory(
+        k=10, memory_key="chat_history", return_messages=True, output_key="answer"
+    )
+    # ConversationalRetrievalChain stores memory as an attribute; swap it.
+    chain_copy = chain.copy()
+    chain_copy.memory = fresh_memory
+    return chain_copy
 
 
 def clear_qa_chain_cache(collection_name: Optional[str] = None) -> None:
@@ -430,6 +460,8 @@ def get_qa_chain(collection_name: str) -> Optional[ConversationalRetrievalChain]
     Helpful Answer:"""
     QA_PROMPT = PromptTemplate.from_template(qa_template)
 
+    # Build with a placeholder memory; get_cached_qa_chain will replace it
+    # with a fresh instance for every request to prevent cross-request leakage.
     memory = ConversationBufferWindowMemory(
         k=10, memory_key="chat_history", return_messages=True, output_key="answer"
     )
@@ -453,11 +485,12 @@ def get_qa_chain(collection_name: str) -> Optional[ConversationalRetrievalChain]
 class CircuitBreakerOpenError(Exception):
     pass
 
+
 @retry(
-    stop=stop_after_attempt(4), 
+    stop=stop_after_attempt(4),
     wait=wait_exponential(multiplier=1, min=2, max=10),
     retry=retry_if_exception_type(Exception),
-    reraise=True
+    reraise=True,
 )
 async def invoke_chain_with_retry(chain, inputs: Dict[str, Any]):
     """Reliable AI invocation with retries acting as a Circuit Breaker."""

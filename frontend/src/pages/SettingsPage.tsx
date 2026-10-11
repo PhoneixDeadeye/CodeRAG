@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import axios from 'axios'
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const API = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || ''
 
 interface Profile {
   id: string
@@ -26,7 +26,6 @@ interface APIKey {
 export default function SettingsPage() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [apiKeys, setApiKeys] = useState<APIKey[]>([])
-  const [_loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<'profile' | 'preferences' | 'apikeys' | 'github'>('profile')
   const [newKeyName, setNewKeyName] = useState('')
   const [createdKey, setCreatedKey] = useState<string | null>(null)
@@ -38,14 +37,9 @@ export default function SettingsPage() {
   })
 
   const token = localStorage.getItem('token')
-  const headers = { Authorization: `Bearer ${token}` }
+  const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token])
 
-  useEffect(() => {
-    fetchAll()
-  }, [])
-
-  async function fetchAll() {
-    setLoading(true)
+  const fetchAll = useCallback(async () => {
     try {
       const [profileRes, keysRes, githubRes] = await Promise.allSettled([
         axios.get(`${API}/api/v1/settings/profile`, { headers }),
@@ -55,10 +49,14 @@ export default function SettingsPage() {
       if (profileRes.status === 'fulfilled') setProfile(profileRes.value.data)
       if (keysRes.status === 'fulfilled') setApiKeys(keysRes.value.data)
       if (githubRes.status === 'fulfilled') setGithubStatus(githubRes.value.data)
-    } finally {
-      setLoading(false)
+    } catch {
+      // Settings remain usable when optional profile integrations are unavailable.
     }
-  }
+  }, [headers])
+
+  useEffect(() => {
+    fetchAll()
+  }, [fetchAll])
 
   function showNotification(msg: string) {
     setNotification(msg)

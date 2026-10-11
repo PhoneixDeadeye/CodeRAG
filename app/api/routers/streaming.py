@@ -74,6 +74,7 @@ async def chat_stream(
             return StreamingResponse(error_stream(), media_type="text/event-stream")
 
         session = ChatSession(
+            organization_id=user.organization_id if user else None,
             user_id=user.id if user else None,
             repo_id=repo.id,
             name=f"Chat {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",

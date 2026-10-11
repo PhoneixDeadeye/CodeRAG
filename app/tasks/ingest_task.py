@@ -30,7 +30,11 @@ def ingest_repository_task(
     try:
         self.update_state(
             state="PROGRESS",
-            meta={"step": "cloning", "progress": 10, "message": "Cloning repository..."},
+            meta={
+                "step": "cloning",
+                "progress": 10,
+                "message": "Cloning repository...",
+            },
         )
 
         loop = asyncio.new_event_loop()
@@ -75,21 +79,27 @@ async def _run_ingestion(
     async with AsyncSessionLocal() as session:
         # Update status to cloning
         await session.execute(
-            update(Repository)
-            .where(Repository.id == repo_id)
-            .values(status="cloning")
+            update(Repository).where(Repository.id == repo_id).values(status="cloning")
         )
         await session.commit()
 
     try:
         task.update_state(
             state="PROGRESS",
-            meta={"step": "cloning", "progress": 20, "message": "Cloning repository..."},
+            meta={
+                "step": "cloning",
+                "progress": 20,
+                "message": "Cloning repository...",
+            },
         )
 
         task.update_state(
             state="PROGRESS",
-            meta={"step": "chunking", "progress": 50, "message": "Parsing and chunking code..."},
+            meta={
+                "step": "chunking",
+                "progress": 50,
+                "message": "Parsing and chunking code...",
+            },
         )
 
         async with AsyncSessionLocal() as session:
@@ -154,7 +164,11 @@ async def _run_ingestion(
 
         task.update_state(
             state="PROGRESS",
-            meta={"step": "complete", "progress": 100, "message": "Ingestion complete!"},
+            meta={
+                "step": "complete",
+                "progress": 100,
+                "message": "Ingestion complete!",
+            },
         )
 
         return {
@@ -185,6 +199,7 @@ def cleanup_stale_repos_task():
     asyncio.set_event_loop(loop)
     try:
         from app.core.database import recover_stale_repos_async
+
         loop.run_until_complete(recover_stale_repos_async())
         logger.info("Stale repos cleanup completed.")
         return {"status": "ok"}

@@ -18,8 +18,10 @@ class ErrorDetail(BaseModel):
     details: str
     request_id: Optional[str] = None
 
+
 class ErrorResponse(BaseModel):
     """Standard error response schema."""
+
     success: bool = False
     data: Optional[dict] = None
     error: ErrorDetail
@@ -91,7 +93,7 @@ async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
                 "message": exc.error,
                 "details": exc.detail,
                 "request_id": request_id,
-            }
+            },
         },
     )
 
@@ -111,6 +113,6 @@ async def generic_exception_handler(request: Request, exc: Exception) -> JSONRes
                 "message": "Internal Server Error",
                 "details": "An unexpected error occurred. Please contact support.",
                 "request_id": request_id,
-            }
+            },
         },
     )

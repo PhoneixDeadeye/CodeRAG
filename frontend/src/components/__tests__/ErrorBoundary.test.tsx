@@ -55,7 +55,7 @@ describe('ErrorBoundary', () => {
     });
 
     it('recovers when Try Again is clicked', () => {
-        const { rerender } = render(
+        render(
             <ErrorBoundary>
                 <ThrowingComponent shouldThrow={true} />
             </ErrorBoundary>

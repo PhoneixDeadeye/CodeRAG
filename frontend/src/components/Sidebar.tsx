@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { getConfig, listRepos, type AppConfig } from '../lib/api';
 import { AuthModal } from './AuthModal';
 import type { ChatSession } from '../lib/api';
@@ -48,33 +48,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const [selectedRepoUrl, setSelectedRepoUrl] = useState<string>('');
     const [showAuthModal, setShowAuthModal] = useState(false);
 
-    // Load config and repositories on mount
-    useEffect(() => {
-        getConfig().then(setConfig).catch(err => {
-            logger.error('Failed to load config:', err);
-        });
-        refreshRepos();
-    }, [onRepoSelect]);
-
-    const refreshRepos = () => {
+    const refreshRepos = useCallback(() => {
         listRepos().then((data) => {
             const repos = data.repos || [];
             setRepositories(repos.map(r => ({ id: r.id, url: r.url, name: r.name, indexed_at: r.updated_at })));
 
             if (repos.length > 0) {
                 const active = data.active;
-                if (active) {
-                    setSelectedRepoUrl(active.url);
-                    // onRepoSelect?.(active.id); // Avoid re-triggering if not needed, or handle carefuly
-                } else if (!selectedRepoUrl) {
-                    setSelectedRepoUrl(repos[0].url);
+                setSelectedRepoUrl((currentUrl) => {
+                    if (active) return active.url;
+                    if (currentUrl) return currentUrl;
                     onRepoSelect?.(repos[0].id);
-                }
+                    return repos[0].url;
+                });
             }
         }).catch(err => {
             logger.error('Failed to load repos:', err);
         });
-    };
+    }, [onRepoSelect]);
+
+    // Load config and repositories on mount and when the repository handler changes.
+    useEffect(() => {
+        getConfig().then(setConfig).catch(err => {
+            logger.error('Failed to load config:', err);
+        });
+        refreshRepos();
+    }, [refreshRepos]);
 
     const handleRepoChange = (url: string) => {
         setSelectedRepoUrl(url);

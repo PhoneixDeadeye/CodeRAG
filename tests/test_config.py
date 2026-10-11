@@ -162,7 +162,7 @@ class TestRegistrationRateLimiting:
             "/api/v1/auth/register",
             json={
                 "email": "ratelimit_test@example.com",
-                "password": "securepassword123",
+                "password": "SecurePassword123!",
             },
         )
         assert response.status_code == 200

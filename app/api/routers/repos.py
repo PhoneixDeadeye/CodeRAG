@@ -13,6 +13,8 @@ import re
 import json
 import zipfile
 import tempfile
+import stat
+from pathlib import Path, PurePosixPath
 from app.core.config import settings
 from app.core.security import validate_repo_url
 
@@ -23,6 +25,7 @@ router = APIRouter(prefix="/api/v1", tags=["repos"])
 logger = logging.getLogger("CodeRAG")
 
 logger = logging.getLogger("CodeRAG")
+
 
 def _start_background_ingestion(
     repo_id: str, url: str, local_path: str, force_reindex: bool
@@ -229,6 +232,7 @@ async def ingest_repo(
 
     new_repo = Repository(
         id=repo_id,
+        organization_id=user.organization_id if user else None,
         user_id=repo_user_id,
         name=repo_name,
         url=str(request.repo_url),
@@ -296,6 +300,9 @@ async def delete_repo(
 
 
 MAX_ZIP_SIZE = 100 * 1024 * 1024  # 100 MB limit
+MAX_ZIP_FILES = 10_000
+MAX_ZIP_EXTRACTED_SIZE = 500 * 1024 * 1024
+MAX_ZIP_COMPRESSION_RATIO = 100
 
 
 @router.post("/repos/upload")
@@ -318,6 +325,7 @@ async def upload_repo_zip(
 
     new_repo = Repository(
         id=repo_id,
+        organization_id=user.organization_id,
         user_id=user.id,
         name=safe_name,
         url=f"upload://{safe_name}",
@@ -328,21 +336,82 @@ async def upload_repo_zip(
     db.add(new_repo)
     await db.commit()
 
+    tmp_path: Optional[str] = None
     try:
         os.makedirs(local_path, exist_ok=True)
 
         with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as tmp:
             tmp_path = tmp.name
+            uploaded_size = 0
             while content := await file.read(1024 * 1024):
+                uploaded_size += len(content)
+                if uploaded_size > MAX_ZIP_SIZE:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"ZIP file is too large (max {MAX_ZIP_SIZE // 1024 // 1024}MB)",
+                    )
                 tmp.write(content)
 
         with zipfile.ZipFile(tmp_path, "r") as zip_ref:
-            for member in zip_ref.namelist():
-                if member.startswith("/") or ".." in member:
-                    raise HTTPException(status_code=400, detail="Invalid ZIP paths")
-            zip_ref.extractall(local_path)
+            members = zip_ref.infolist()
+            if len(members) > MAX_ZIP_FILES:
+                raise HTTPException(
+                    status_code=400, detail="ZIP contains too many files"
+                )
 
-        os.unlink(tmp_path)
+            expected_size = sum(member.file_size for member in members)
+            if expected_size > MAX_ZIP_EXTRACTED_SIZE:
+                raise HTTPException(
+                    status_code=400, detail="ZIP expands beyond the allowed size"
+                )
+
+            destination_root = Path(local_path).resolve()
+            extracted_size = 0
+            for member in members:
+                member_path = PurePosixPath(member.filename.replace("\\", "/"))
+                if member_path.is_absolute() or ".." in member_path.parts:
+                    raise HTTPException(
+                        status_code=400, detail="ZIP contains an unsafe path"
+                    )
+                if stat.S_ISLNK(member.external_attr >> 16):
+                    raise HTTPException(
+                        status_code=400, detail="ZIP contains symbolic links"
+                    )
+                if (
+                    member.compress_size
+                    and member.file_size / member.compress_size
+                    > MAX_ZIP_COMPRESSION_RATIO
+                ):
+                    raise HTTPException(
+                        status_code=400, detail="ZIP compression ratio is too high"
+                    )
+
+                destination = (destination_root / Path(*member_path.parts)).resolve()
+                if (
+                    destination != destination_root
+                    and destination_root not in destination.parents
+                ):
+                    raise HTTPException(
+                        status_code=400, detail="ZIP contains an unsafe path"
+                    )
+
+                if member.is_dir():
+                    destination.mkdir(parents=True, exist_ok=True)
+                    continue
+
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with (
+                    zip_ref.open(member, "r") as source,
+                    open(destination, "wb") as target,
+                ):
+                    while chunk := source.read(1024 * 1024):
+                        extracted_size += len(chunk)
+                        if extracted_size > MAX_ZIP_EXTRACTED_SIZE:
+                            raise HTTPException(
+                                status_code=400,
+                                detail="ZIP expands beyond the allowed size",
+                            )
+                        target.write(chunk)
 
         new_repo.status = "indexing"
         await db.commit()
@@ -358,9 +427,17 @@ async def upload_repo_zip(
         }
 
     except HTTPException:
+        new_repo.status = "failed"
+        await db.commit()
+        shutil.rmtree(local_path, ignore_errors=True)
         raise
     except Exception as e:
         new_repo.status = "failed"
         await db.commit()
         logger.error(f"ZIP upload error: {e}")
-        raise HTTPException(status_code=500, detail="Failed to process ZIP file. Please try again.")
+        raise HTTPException(
+            status_code=500, detail="Failed to process ZIP file. Please try again."
+        )
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
