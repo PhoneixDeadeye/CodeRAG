@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 from fastapi import HTTPException
 import logging
 
@@ -12,7 +13,7 @@ def validate_safe_path(base_path: str, requested_path: str) -> str:
     safe_req = requested_path.lstrip("/\\")
     requested_real = os.path.realpath(os.path.join(base_path, safe_req))
 
-    if not requested_real.startswith(base_real):
+    if not Path(requested_real).is_relative_to(base_real):
         logger.warning(f"Path traversal attempt detected: {requested_path}")
         raise HTTPException(
             status_code=403, detail="Access denied: Path traversal detected"
