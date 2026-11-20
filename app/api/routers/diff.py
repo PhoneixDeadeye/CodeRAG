@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db, User, Repository
-from app.services.auth import get_optional_user
+from app.services.auth import get_current_user, get_optional_user
 from pydantic import BaseModel
 from typing import Optional, List
 import os
@@ -249,27 +249,35 @@ async def analyze_diff(
     )
 
 
+async def _owned_git_repository(
+    repo_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Repository:
+    repo = await db.scalar(
+        select(Repository).where(
+            Repository.id == repo_id, Repository.user_id == user.id
+        )
+    )
+    if repo is None:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    if not repo.local_path or not os.path.isdir(repo.local_path):
+        raise HTTPException(status_code=404, detail="Repository files not found")
+    return repo
+
+
 @router.post("/compare-commits")
 async def compare_commits(
     repo_id: str,
     commit1: str,
     commit2: str,
-    db: AsyncSession = Depends(get_db),
-    user: Optional[User] = Depends(get_optional_user),
+    repo: Repository = Depends(_owned_git_repository),
 ):
     """
     Compare two commits and return the diff.
 
     Uses git to get the actual diff between commits.
     """
-    result = await db.execute(select(Repository).filter(Repository.id == repo_id))
-    repo = result.scalars().first()
-    if not repo:
-        raise HTTPException(status_code=404, detail="Repository not found")
-
-    if not os.path.exists(repo.local_path):
-        raise HTTPException(status_code=404, detail="Repository files not found")
-
     try:
         import git
 
@@ -298,20 +306,11 @@ async def get_file_history(
     repo_id: str,
     file_path: str,
     limit: int = 10,
-    db: AsyncSession = Depends(get_db),
-    user: Optional[User] = Depends(get_optional_user),
+    repo: Repository = Depends(_owned_git_repository),
 ):
     """
     Get the commit history for a specific file.
     """
-    result = await db.execute(select(Repository).filter(Repository.id == repo_id))
-    repo = result.scalars().first()
-    if not repo:
-        raise HTTPException(status_code=404, detail="Repository not found")
-
-    if not os.path.exists(repo.local_path):
-        raise HTTPException(status_code=404, detail="Repository files not found")
-
     try:
         import git
 
