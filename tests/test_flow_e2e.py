@@ -14,6 +14,10 @@ TEST_REPO_URL = "https://github.com/octocat/Hello-World"
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(
+    os.getenv("CODERAG_RUN_LIVE_E2E") != "1",
+    reason="Live ingestion and chat require an explicitly budgeted provider run.",
+)
 async def test_e2e_flow():
     """
     Full End-to-End Flow:

@@ -31,4 +31,6 @@ Start with a bounded pre-indexed demo and a repository overview (1–3 days afte
 
 ## Decisions and external prerequisites
 
-Local fixes and deterministic tests can proceed immediately. Public staging needs a deployment account, domain, spending limit and secret provisioning. Human-validated evaluation needs a reviewer independent of the scorer. A release owner must confirm licensing and the security-reporting contact. Defer paid capacity, irreversible data migration and a public tag until the corresponding tests pass and the owner has supplied those choices.
+The current testing budget is US$1 total across infrastructure and model calls. Run development tests locally with fake providers. Revisit hosting and production spending after the project is complete. Any live model test must fit within the remaining balance, including input, output, embeddings and retries.
+
+Public staging needs a deployment account, domain and secret provisioning. Human-validated evaluation needs a reviewer independent of the scorer. A release owner must confirm licensing and the security-reporting contact. Defer paid capacity, irreversible data migration and a public tag until the corresponding tests pass and the owner has supplied those choices.

@@ -6,7 +6,8 @@ test.describe('Diff Analysis API', () => {
             data: {
                 file_path: 'test.py',
                 old_content: 'def hello():\n    print("Hello")',
-                new_content: 'def hello():\n    print("Hello World")'
+                new_content: 'def hello():\n    print("Hello World")',
+                skip_ai_explanation: true
             }
         });
 
@@ -18,5 +19,6 @@ test.describe('Diff Analysis API', () => {
         expect(data.additions).toBe(1); // One line changed (del + add)
         expect(data.deletions).toBe(1);
         expect(data.summary).toBeDefined();
+        expect(data.ai_explanation).toBeNull();
     });
 });
