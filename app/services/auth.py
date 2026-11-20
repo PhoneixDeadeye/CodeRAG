@@ -119,6 +119,10 @@ async def _get_user_for_token(token: str, db: AsyncSession) -> Optional[User]:
 
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        # Earlier access tokens lacked a type and remain valid for their
+        # original one-hour lifetime. Refresh tokens always carry a type.
+        if payload.get("type", "access") != "access":
+            return None
         email: Optional[str] = payload.get("sub")
         if not email:
             return None
@@ -137,7 +141,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
         expire = datetime.now(timezone.utc) + timedelta(
             minutes=ACCESS_TOKEN_EXPIRE_MINUTES
         )
-    to_encode.update({"exp": expire})
+    to_encode.update({"exp": expire, "type": "access"})
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
