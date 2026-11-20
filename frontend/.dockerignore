@@ -4,6 +4,8 @@ build
 .vite
 *.log
 .env
-.env.local
+.env.*
+**/.env
+**/.env.*
 .git
 coverage

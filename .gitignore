@@ -27,7 +27,8 @@ ENV/
 
 # Environment variables
 .env
-.env.local
+.env.*
+!.env.example
 
 # IDEs
 .vscode/
