@@ -33,8 +33,9 @@ async function loadOrIssue(origin: string): Promise<string> {
 export function getGuestCredential(origin: string): Promise<string> {
     if (!pending) {
         const issue = () => loadOrIssue(origin);
-        const operation = navigator.locks ? navigator.locks.request(storageKey, issue) : issue();
-        pending = operation.finally(() => { pending = undefined; });
+        const load = async (): Promise<string> =>
+            navigator.locks ? await navigator.locks.request(storageKey, issue) : await issue();
+        pending = load().finally(() => { pending = undefined; });
     }
     return pending;
 }
