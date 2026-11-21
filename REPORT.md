@@ -28,3 +28,23 @@ The measured source is the contributor checkpoint `f3bdd0d` on `codex/launch-har
 | Sparse retrieval | `python -c "from unittest.mock import mock_open,patch; import scripts.benchmark_retrieval as b; patch.object(b,'open',mock_open(),create=True).start(); b.run_retrieval_benchmark()"` | 54 files, 409 chunks, 12 questions. Hit@1/3/5/10 = 0.50/0.75/0.8333/1.00, MRR 0.6696. The prior source indexed 408 chunks and obtained 0.6716. The corpus is the changing application source. The patched report writer preserves the original result file. |
 
 Use npm.cmd on Windows. For the Python suite set ENV=test, HF_HUB_OFFLINE=1, DISTRIBUTED_RATE_LIMITING=false, and a disposable nonempty GOOGLE_API_KEY for the mocked model factory. For the browser suite use CI=1, clear provider keys, put the repository virtual environment on PATH and set SQL_ALCHEMY_DATABASE_URL to sqlite+aiosqlite:/// followed by an absolute temporary file path. Initialize that file with `python -c "import sys; from sqlalchemy import create_engine; from app.core.database import Base; Base.metadata.create_all(create_engine('sqlite:///'+sys.argv[1]))" <absolute-file-path>` before running Playwright. Keep the database outside its output directory. Install matching @vitest/coverage-v8 to reproduce the frontend coverage run. These are local measurements on a Windows workstation.
+
+## Guest ownership and production boot checkpoint
+
+Guest repositories previously used the account-owner column for a browser-selected ID. The branch now issues 24-hour signed tokens, checks the current generation and expiry, rate-limits issuance and guest activity, and uses separate PostgreSQL owner foreign keys with an exclusive-owner constraint. Sign-in discards server guest access. See [the ownership decision](docs/adr/0002-guest-ownership.md) and [the route matrix](docs/authorization.md). Commits 0166749, abc06c6, 679352a, 1825f5b and 166492b cover storage, HTTP, the browser client, fixtures and route inventory.
+
+The initial identity tests reported three failures. The first run on PostgreSQL then exposed incompatible UTC timestamp binds. A separate denial test observed five persisted chats after a request that started with four. Commit 429de80 moved the authorization check before persistence. The positive HTTP retrieval test next failed with HTTP 503 because the cached chain copied only serializable fields. Commit 8c2967f preserved its runtime callbacks. Commit 631c932 added expiry cleanup and parsing limits. Generation-zero quarantine preserves uncertain legacy data for review.
+
+The service contract run passed **12 tests** using a disposable PostgreSQL 18.7 database and a separate Qdrant 1.20.1 server. The browser was represented by HTTP clients. Only the model and embeddings were deterministic substitutes. Two distinct Qdrant collections contained different markers. Each guest's actual HTTP chat result cited only its own marker. The four-principal test exercised each owner/foreign-owner pairing, including files, symbols, diffs, search, chat, history, message writes, exports and deletion. Another test counted organization-scoped usage. The cleanup test used Qdrant's in-process implementation. A dedicated migration drill passed fresh upgrade, empty downgrade, preservation of a legitimate account row, quarantine of two legacy rows and refusal of a data-losing downgrade.
+
+Reproduce on an empty disposable database by setting SQL_ALCHEMY_DATABASE_URL and CODERAG_TEST_POSTGRES_URL to its asyncpg URL and CODERAG_TEST_QDRANT_URL to the private Qdrant service. Run the following from the repository root:
+
+```sh
+python -m alembic upgrade head
+python -m scripts.check_guest_migration
+python -m pytest -q tests/test_guest_identity.py tests/test_guest_retention.py tests/test_tenant_boundaries.py tests/test_token_purpose.py tests/integration/test_rag_flow.py::test_guest_retrieval_returns_only_its_own_chunks
+```
+
+Commit 3bc4303 repaired CSV environment parsing, added /healthz and /readyz, set the real probe Host, corrected the Qdrant HTTP readiness probe, fixed Nginx build-time upstream resolution, and tracked the documented verifier. Before the repair both fresh-process production tests failed. Afterwards `python -m pytest -q tests/test_production_boot.py tests/test_config.py tests/test_route_policy.py` passed 16 tests. The simulated reverse proxy supplied the public Host and an unknown Host received 400. This is application-level evidence only. The full clean-image release check is separate.
+
+Google's model metadata endpoint rejected the configured credential with HTTP 400, reason API_KEY_INVALID, on 21 November. No live inference or embedding call was made. Live token latency and cost remain unmeasured.

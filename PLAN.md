@@ -34,3 +34,9 @@ Start with a bounded pre-indexed demo and a repository overview (1–3 days afte
 The current testing budget is US$1 total across infrastructure and model calls. Run development tests locally with fake providers. Revisit hosting and production spending after the project is complete. Any live model test must fit within the remaining balance, including input, output, embeddings and retries.
 
 Public staging needs a deployment account, domain and secret provisioning. Human-validated evaluation needs a reviewer independent of the scorer. A release owner must confirm licensing and the security-reporting contact. Defer paid capacity, irreversible data migration and a public tag until the corresponding tests pass and the owner has supplied those choices.
+
+## Implementation status on the launch-hardening branch
+
+The guest namespace, signed issuance and rotation, owner constraint, quarantine migration, expiry cleanup, route inventory and core tenant-denial tests are implemented. The positive chat test uses real PostgreSQL and Qdrant. The migration drill covers upgrade and guarded downgrade. See REPORT.md for commands and observed failures before the fixes. Worker disk isolation during clone and operational monitoring of cleanup still need verification on the deployment host.
+
+Production settings parsing and probe Host handling now pass fresh-process tests. Image boot, a private staging deployment, provider latency and the remaining release gates require their own measurements. The supplied Gemini key was rejected during the metadata check.
