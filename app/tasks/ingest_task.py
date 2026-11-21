@@ -52,6 +52,9 @@ def ingest_repository_task(
             )
             return result
         finally:
+            from app.core.database import async_engine
+
+            loop.run_until_complete(async_engine.dispose())
             loop.close()
 
     except Exception as exc:
@@ -70,6 +73,32 @@ async def _run_ingestion(
     force_reindex: bool,
     task,
 ):
+    from sqlalchemy import select
+    from app.core.database import AsyncSessionLocal, GuestIdentity, Repository
+
+    async with AsyncSessionLocal() as guard:
+        repo = await guard.get(Repository, repo_id)
+        if repo is None:
+            return {"repo_id": repo_id, "status": "removed"}
+        if repo.guest_id:
+            # Hold the shared lock through the last artifact write. Cleanup takes
+            # the exclusive lock; delayed jobs cannot recreate a purged checkout.
+            guest = await guard.scalar(
+                select(GuestIdentity)
+                .where(
+                    GuestIdentity.id == repo.guest_id,
+                    GuestIdentity.expires_at > datetime.now(timezone.utc),
+                )
+                .with_for_update(read=True)
+            )
+            if guest is None:
+                return {"repo_id": repo_id, "status": "expired"}
+        return await _index_repository(
+            repo_id, repo.url, repo.local_path, force_reindex, task, bool(repo.guest_id)
+        )
+
+
+async def _index_repository(repo_id, url, local_path, force_reindex, task, is_guest):
     """Run the actual ingestion pipeline."""
     from app.services.ingest import load_and_index_repo
     from app.services.rag_engine import create_vector_db
@@ -114,7 +143,9 @@ async def _run_ingestion(
         stats_path = os.path.join(os.path.dirname(local_path), "stats.json")
         os.makedirs(os.path.dirname(local_path), exist_ok=True)
 
-        texts = load_and_index_repo(url, local_path, cache_path, force_reindex)
+        texts = load_and_index_repo(
+            url, local_path, cache_path, force_reindex, guest=is_guest
+        )
         if texts is None:
             async with AsyncSessionLocal() as session:
                 await session.execute(

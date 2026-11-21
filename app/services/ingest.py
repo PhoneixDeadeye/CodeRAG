@@ -228,7 +228,12 @@ def _process_repo_files(repo_path: str, repo_url: str) -> List[Document]:
 
 
 def load_and_index_repo(
-    url: str, repo_path: str, cache_file_path: str, force_reindex: bool = False
+    url: str,
+    repo_path: str,
+    cache_file_path: str,
+    force_reindex: bool = False,
+    *,
+    guest: bool = False,
 ) -> Optional[List[Document]]:
     """
     1. Clones the repo to repo_path.
@@ -282,8 +287,31 @@ def load_and_index_repo(
                 raise ValueError(f"Failed to clone repository: {str(e)}")
 
     # 3. Process and return texts
+    if guest:
+        check_guest_checkout(repo_path)
     texts = _process_repo_files(repo_path, url)
     return texts
+
+
+def check_guest_checkout(path: str) -> None:
+    """Bound the checkout before parsing or making embedding calls."""
+    total = 0
+    count = 0
+    for directory, dirs, files in os.walk(path):
+        for name in [*dirs, *files]:
+            entry = os.path.join(directory, name)
+            info = os.lstat(entry)
+            if (
+                stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0)
+                & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            ):
+                raise ValueError("Guest repositories may not contain symbolic links")
+            count += 1
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+            if count > 10000 or total > 64 * 1024 * 1024:
+                raise ValueError("Guest checkout exceeds 64 MiB or 10,000 entries")
 
 
 def load_and_index_repo_from_path(path: str) -> List[Document]:

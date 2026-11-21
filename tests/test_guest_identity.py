@@ -69,3 +69,54 @@ async def test_owner_constraint_requires_one_principal(db_session):
     db_session.add(Repository(name="Unowned"))
     with pytest.raises(IntegrityError):
         await db_session.flush()
+
+
+async def test_only_current_guest_credentials_authorize(client):
+    from app.services.auth import create_refresh_token, create_access_token
+    from app.services.guest_identity import GUEST_LIFETIME
+    from app.core.config import settings
+    from jose import jwt
+    from uuid import uuid4
+
+    subject = str(uuid4())
+    issued = (await client.post("/api/v1/guest/sessions")).json()["token"]
+    expired = jwt.encode(
+        {
+            "sub": subject,
+            "type": "guest",
+            "generation": 1,
+            "exp": datetime.now(timezone.utc) - GUEST_LIFETIME,
+        },
+        settings.SECRET_KEY,
+        algorithm="HS256",
+    )
+    for token in (
+        subject,
+        "invalid",
+        expired,
+        issued + "invalid",
+        create_refresh_token({"sub": subject}),
+        create_access_token({"sub": subject}),
+    ):
+        response = await client.get(
+            "/api/v1/repos", headers={"X-Guest-Session-ID": token}
+        )
+        assert response.status_code == 401
+
+
+async def test_issuing_another_guest_does_not_reset_ingestion_ip_quota(
+    client, monkeypatch
+):
+    from app.api import rate_limiter
+
+    monkeypatch.setattr(rate_limiter, "INGEST_RATE_LIMIT", 1)
+    with patch("app.api.routers.repos._start_background_ingestion") as dispatch:
+        for expected in (200, 429):
+            token = (await client.post("/api/v1/guest/sessions")).json()["token"]
+            response = await client.post(
+                "/api/v1/ingest",
+                headers={"X-Guest-Session-ID": token},
+                json={"repo_url": "https://github.com/example/repo"},
+            )
+            assert response.status_code == expected
+        dispatch.assert_called_once()
