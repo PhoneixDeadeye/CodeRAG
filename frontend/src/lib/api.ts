@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { getGuestSessionId } from './guestSession';
+import { getGuestCredential } from './guestCredential';
 import { logger } from './logger';
 
 const apiOrigin = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || '';
@@ -10,13 +10,10 @@ const api = axios.create({
 });
 
 // Request interceptor to add guest session ID for unauthenticated requests
-api.interceptors.request.use((config) => {
+api.interceptors.request.use(async (config) => {
     // If no Authorization header, add guest session ID
-    if (!config.headers['Authorization']) {
-        const guestId = getGuestSessionId();
-        if (guestId) {
-            config.headers['X-Guest-Session-ID'] = guestId;
-        }
+    if (!config.headers['Authorization'] && /^\/(repos|ingest|chat|files?|diff|symbols|search|analyze-dependencies)(\/|$)/.test(config.url || '')) {
+        config.headers['X-Guest-Session-ID'] = await getGuestCredential(apiOrigin);
     }
     return config;
 });
@@ -235,10 +232,7 @@ export const streamChatMessage = async (
     if (token) {
         headers['Authorization'] = token as string;
     } else {
-        const guestId = getGuestSessionId();
-        if (guestId) {
-            headers['X-Guest-Session-ID'] = guestId;
-        }
+        headers['X-Guest-Session-ID'] = await getGuestCredential(apiOrigin);
     }
 
     const response = await fetch(`${apiOrigin}/api/v1/chat/stream`, {

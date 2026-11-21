@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { setAuthToken, login as apiLogin, register as apiRegister, mergeGuestSession, refreshAccessToken, exchangeGitHubCode } from '../lib/api';
 import { getGuestSessionId, exportGuestDataForMerge, clearGuestSession, hasGuestData } from '../lib/guestSession';
+import { discardGuestCredential } from '../lib/guestCredential';
 import { logger } from '../lib/logger';
 
 const apiOrigin = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || '';
@@ -111,7 +112,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             const result = await mergeGuestSession({
                 guest_session_id: guestData.guest_session_id,
                 messages: guestData.messages,
-                repo_id: guestData.repo_id
             });
 
             // Clear guest session after successful merge
@@ -126,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const login = async (email: string, pass: string) => {
         const data = await apiLogin(email, pass);
+        discardGuestCredential();
 
         // CRITICAL: Set token in axios BEFORE calling fetchMe
         setAuthToken(data.access_token);
@@ -148,6 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const register = async (email: string, pass: string) => {
         const data = await apiRegister(email, pass);
+        discardGuestCredential();
 
         // CRITICAL: Set token in axios BEFORE calling fetchMe
         setAuthToken(data.access_token);
@@ -168,6 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const completeGitHubLogin = useCallback(async (code: string) => {
         const data = await exchangeGitHubCode(code);
+        discardGuestCredential();
         setAuthToken(data.access_token);
         localStorage.setItem('token', data.access_token);
         localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token);
