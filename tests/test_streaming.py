@@ -7,7 +7,8 @@ Tests SSE format, error handling, and event structure.
 
 import pytest
 import json
-from app.core.database import ChatSession, Repository
+from app.core.database import ChatSession, Repository, GuestIdentity
+from sqlalchemy import select
 
 
 @pytest.mark.asyncio
@@ -56,9 +57,12 @@ class TestStreamingSSE:
 
     async def test_guest_cannot_resume_another_guests_session(self, client, db_session):
         """A guessed guest session ID must not reveal another guest's repo."""
+        await client.post("/api/v1/guest/sessions")
+        owner = await db_session.scalar(select(GuestIdentity.id))
+        other = await client.post("/api/v1/guest/sessions")
         repo = Repository(
             id="guest-owned-repo",
-            user_id="guest-owner",
+            guest_id=owner,
             name="Private guest repo",
             url="https://github.com/example/private",
             status="ready",
@@ -75,7 +79,7 @@ class TestStreamingSSE:
         response = await client.post(
             "/api/v1/chat/stream",
             json={"query": "show private code", "session_id": session.id},
-            headers={"X-Guest-Session-ID": "different-guest"},
+            headers={"X-Guest-Session-ID": other.json()["token"]},
         )
 
         assert response.status_code == 404
