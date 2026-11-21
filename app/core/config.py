@@ -1,16 +1,13 @@
 import os
 from urllib.parse import urlparse
 
-try:
-    from pydantic_settings import BaseSettings, SettingsConfigDict
-except ImportError:
-    from pydantic import BaseSettings
-
-    SettingsConfigDict = None
+import json
+from typing import Annotated
+from pydantic_settings import BaseSettings, SettingsConfigDict, NoDecode
 
 from pydantic import field_validator, model_validator
 
-from typing import List, Dict, Optional, Union
+from typing import List, Dict, Optional
 
 
 class Settings(BaseSettings):
@@ -21,6 +18,7 @@ class Settings(BaseSettings):
     # intentionally strict so a container cannot start with development URLs
     # or a wildcard browser trust boundary.
     ENV: str = "development"
+    DEBUG: bool = False
 
     # Paths
     # Use environment variable for DATA_DIR if set, otherwise default to relative "data"
@@ -28,7 +26,7 @@ class Settings(BaseSettings):
 
     # Security
     # Load CORS origins from env as CSV or JSON, default to dev list
-    CORS_ORIGINS: List[str] = [
+    CORS_ORIGINS: Annotated[List[str], NoDecode] = [
         "http://localhost:5173",
         "http://localhost:3000",
         "http://127.0.0.1:5173",
@@ -39,42 +37,32 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     # Applied in production by FastAPI's TrustedHostMiddleware.  Include the
     # public host names only (without scheme or paths).
-    TRUSTED_HOSTS: List[str] = ["localhost", "127.0.0.1", "testserver", "test"]
+    TRUSTED_HOSTS: Annotated[List[str], NoDecode] = [
+        "localhost",
+        "127.0.0.1",
+        "testserver",
+        "test",
+    ]
 
-    GIT_HOST_ALLOWLIST: List[str] = ["github.com", "www.github.com"]
+    GIT_HOST_ALLOWLIST: Annotated[List[str], NoDecode] = [
+        "github.com",
+        "www.github.com",
+    ]
 
-    @field_validator("CORS_ORIGINS", mode="before")
+    @field_validator(
+        "CORS_ORIGINS", "TRUSTED_HOSTS", "GIT_HOST_ALLOWLIST", mode="before"
+    )
     @classmethod
-    def assemble_cors_origins(cls, v: Union[str, List[str]]) -> Union[List[str], str]:
-        if isinstance(v, str) and not v.startswith("["):
-            return [i.strip() for i in v.split(",")]
-        elif isinstance(v, (list, str)):
-            return v
-        raise ValueError(v)
-
-    @field_validator("GIT_HOST_ALLOWLIST", mode="before")
-    @classmethod
-    def assemble_git_host_allowlist(
-        cls, v: Union[str, List[str]]
-    ) -> Union[List[str], str]:
-        if isinstance(v, str) and not v.startswith("["):
-            return [i.strip().lower() for i in v.split(",") if i.strip()]
-        elif isinstance(v, list):
-            return [str(item).strip().lower() for item in v if str(item).strip()]
-        elif isinstance(v, str):
-            return v
-        raise ValueError(v)
-
-    @field_validator("TRUSTED_HOSTS", mode="before")
-    @classmethod
-    def assemble_trusted_hosts(cls, v: Union[str, List[str]]) -> Union[List[str], str]:
-        if isinstance(v, str) and not v.startswith("["):
-            return [item.strip().lower() for item in v.split(",") if item.strip()]
-        if isinstance(v, list):
-            return [str(item).strip().lower() for item in v if str(item).strip()]
-        if isinstance(v, str):
-            return v
-        raise ValueError(v)
+    def parse_list_setting(cls, value, info):
+        if isinstance(value, str):
+            value = value.strip()
+            value = json.loads(value) if value.startswith("[") else value.split(",")
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ValueError(f"{info.field_name} requires a list of strings")
+        items = [v.strip() for v in value if v.strip()]
+        return (
+            items if info.field_name == "CORS_ORIGINS" else [v.lower() for v in items]
+        )
 
     @field_validator("ENV")
     @classmethod
@@ -106,6 +94,8 @@ class Settings(BaseSettings):
                 ("your_", "replace_", "change_this", "example_")
             )
 
+        if self.DEBUG:
+            raise ValueError("DEBUG must be false in production")
         frontend = urlparse(self.FRONTEND_URL)
         if frontend.scheme != "https" or not frontend.netloc:
             raise ValueError("FRONTEND_URL must be an absolute HTTPS URL in production")
@@ -278,15 +268,9 @@ class Settings(BaseSettings):
         ],
     }
 
-    if SettingsConfigDict:
-        model_config = SettingsConfigDict(
-            env_file=".env", case_sensitive=True, extra="ignore"
-        )
-    else:
-
-        class Config:
-            env_file = ".env"
-            case_sensitive = True
+    model_config = SettingsConfigDict(
+        env_file=".env", case_sensitive=True, extra="ignore"
+    )
 
 
 settings = Settings()

@@ -46,7 +46,7 @@ For OpenAI or Anthropic, set `DEFAULT_LLM_PROVIDER` to `openai` or `anthropic` a
 ## Deploy
 
 ```bash
-docker compose --env-file .env.production pull
+docker compose --env-file .env.production pull --ignore-buildable
 docker compose --env-file .env.production up --build -d
 docker compose --env-file .env.production ps
 docker compose --env-file .env.production logs --tail=100 backend migrate celery-worker
@@ -78,7 +78,7 @@ Run this from an Internet-connected machine after DNS and TLS are live:
 python3 scripts/verify_deployment.py --url https://app.example.com
 ```
 
-It checks the public health endpoint and required browser security headers. The internal readiness endpoint (`/ready`) verifies PostgreSQL, Redis, and Qdrant and is used by the container health check; keep it private.
+It checks the public health endpoint and browser security headers. The container runs `python -m app.core.probe /readyz` against loopback with the Host from FRONTEND_URL. Include that hostname in TRUSTED_HOSTS. Readiness checks PostgreSQL, Redis and Qdrant. The reverse proxy forwards the original Host to the dependency-free /healthz endpoint. The /health and /ready aliases remain available. DEBUG must be false in production.
 
 Then manually verify these user paths:
 

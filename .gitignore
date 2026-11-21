@@ -80,6 +80,7 @@ node_modules/
 # Temporary files
 test_output*.txt
 verify_*.py
+!scripts/verify_deployment.py
 *verification*.log
 
 # Debug artifacts

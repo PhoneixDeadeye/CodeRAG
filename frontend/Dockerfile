@@ -21,7 +21,11 @@ RUN rm /etc/nginx/conf.d/default.conf
 COPY --from=builder /app/nginx.conf /etc/nginx/conf.d/default.conf
 
 # Fail the image build if proxy/rate-limit/security directives are invalid.
-RUN nginx -t
+RUN sed 's|http://backend:8000|http://127.0.0.1:8000|g' /etc/nginx/conf.d/default.conf > /tmp/check.conf \
+    && mv /etc/nginx/conf.d/default.conf /tmp/runtime.conf \
+    && mv /tmp/check.conf /etc/nginx/conf.d/default.conf \
+    && nginx -t \
+    && mv /tmp/runtime.conf /etc/nginx/conf.d/default.conf
 
 # Copy built assets from builder
 COPY --from=builder /app/dist /usr/share/nginx/html

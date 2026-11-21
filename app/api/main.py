@@ -107,6 +107,7 @@ def read_root():
 
 
 @app.get("/health")
+@app.get("/healthz")
 async def health_check():
     """Health check endpoint for monitoring and load balancers."""
     return {
@@ -117,6 +118,7 @@ async def health_check():
 
 
 @app.get("/ready")
+@app.get("/readyz")
 async def readiness_check():
     """Readiness probe to verify critical dependencies are reachable."""
     from sqlalchemy import text

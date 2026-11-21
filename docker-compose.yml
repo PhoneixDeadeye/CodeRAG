@@ -2,6 +2,7 @@ version: '3.8'
 
 x-app-environment: &app-environment
   ENV: ${ENV:-development}
+  DEBUG: ${DEBUG:-false}
   ENABLE_HSTS: ${ENABLE_HSTS:-false}
   SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in environment}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -49,7 +50,7 @@ services:
       - data:/app/data
     environment: *app-environment
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests, sys; r=requests.get('http://localhost:8000/ready', timeout=5); sys.exit(0 if r.ok and r.json().get('status') == 'ready' else 1)"]
+      test: ["CMD", "python", "-m", "app.core.probe", "/readyz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -118,7 +119,7 @@ services:
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:
-      test: ["CMD", "bash", "-c", "cat < /dev/tcp/localhost/6333"]
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/6333; printf 'GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3; read -r line <&3; [[ $$line == *' 200 '* ]]"]
       interval: 10s
       timeout: 5s
       retries: 5

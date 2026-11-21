@@ -6,6 +6,8 @@ The policy column names the required FastAPI dependencies or an explicit public 
 |---|---|---|---|
 | `GET /` | public | Public service metadata or operational status. Restrict metrics and diagnostics at ingress. | test_route_policy |
 | `GET /health` | public | Public service metadata or operational status. Restrict metrics and diagnostics at ingress. | test_route_policy |
+| `GET /healthz` | public | Dependency-free liveness. | test_production_boot |
+| `GET /readyz` | public | Internal dependency readiness. | test_production_boot |
 | `GET /ready` | public | Public service metadata or operational status. Restrict metrics and diagnostics at ingress. | test_route_policy |
 | `GET /health/ai` | public | Public service metadata or operational status. Restrict metrics and diagnostics at ingress. | test_route_policy |
 | `GET /health/cache` | public | Public service metadata or operational status. Restrict metrics and diagnostics at ingress. | test_route_policy |
