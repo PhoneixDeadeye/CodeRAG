@@ -3,7 +3,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { RepositoryIngestion } from './RepositoryIngestion';
-import { act } from 'react-dom/test-utils';
+import { act } from 'react';
 
 // Mock the API module
 const mockListRepos = vi.fn();

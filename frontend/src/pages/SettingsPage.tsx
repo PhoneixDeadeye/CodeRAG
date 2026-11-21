@@ -104,6 +104,21 @@ export default function SettingsPage() {
     }
   }
 
+  async function connectGitHub() {
+    try {
+      setSaving(true)
+      const response = await axios.post(
+        `${API}/api/v1/auth/github/connect`,
+        undefined,
+        { headers },
+      )
+      window.location.assign(response.data.authorization_url)
+    } catch (err: any) {
+      showNotification(err.response?.data?.detail || 'Failed to start GitHub connection')
+      setSaving(false)
+    }
+  }
+
   const tabs = [
     { key: 'profile', label: '👤 Profile', icon: '👤' },
     { key: 'preferences', label: '⚙️ Preferences', icon: '⚙️' },
@@ -414,7 +429,8 @@ export default function SettingsPage() {
             <motion.button
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
-              onClick={() => { window.location.href = `${API}/api/v1/auth/github/login` }}
+              onClick={connectGitHub}
+              disabled={saving}
               style={{
                 display: 'flex',
                 alignItems: 'center',

@@ -138,7 +138,13 @@ def get_llm_client(
 # Default provider from environment or fallback to Google
 def get_default_provider() -> LLMProvider:
     """Get the default LLM provider from environment."""
-    provider_name = os.getenv("LLM_PROVIDER", "google").lower()
+    # DEFAULT_LLM_PROVIDER is the public application setting. LLM_PROVIDER is
+    # retained as a backwards-compatible fallback for older deployments.
+    provider_name = os.getenv(
+        "DEFAULT_LLM_PROVIDER", os.getenv("LLM_PROVIDER", "gemini")
+    ).lower()
+    if provider_name == "gemini":
+        provider_name = "google"
     try:
         return LLMProvider(provider_name)
     except ValueError:

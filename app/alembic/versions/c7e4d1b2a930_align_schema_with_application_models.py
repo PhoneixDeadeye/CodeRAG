@@ -16,24 +16,57 @@ branch_labels = None
 depends_on = None
 
 
+def _add_column_if_missing(*args, **kwargs):
+    kwargs.setdefault("if_not_exists", True)
+    return op.add_column(*args, **kwargs)
+
+
+def _create_table_if_missing(*args, **kwargs):
+    kwargs.setdefault("if_not_exists", True)
+    return op.create_table(*args, **kwargs)
+
+
+def _create_index_if_missing(*args, **kwargs):
+    kwargs.setdefault("if_not_exists", True)
+    return op.create_index(*args, **kwargs)
+
+
+def _create_foreign_key_if_missing(
+    name, source_table, referent_table, local_cols, remote_cols
+):
+    if not context.is_offline_mode():
+        existing = sa.inspect(op.get_bind()).get_foreign_keys(source_table)
+        if any(foreign_key.get("name") == name for foreign_key in existing):
+            return
+    op.create_foreign_key(name, source_table, referent_table, local_cols, remote_cols)
+
+
 def upgrade() -> None:
-    op.add_column(
+    _add_column_if_missing(
         "organizations", sa.Column("subscription_id", sa.String(), nullable=True)
     )
-    op.add_column("organizations", sa.Column("settings_json", sa.JSON(), nullable=True))
+    _add_column_if_missing(
+        "organizations", sa.Column("settings_json", sa.JSON(), nullable=True)
+    )
 
-    op.add_column("users", sa.Column("organization_role", sa.String(), nullable=True))
-    op.add_column("users", sa.Column("role", sa.String(), nullable=True))
-    op.add_column("users", sa.Column("github_id", sa.String(), nullable=True))
-    op.add_column("users", sa.Column("avatar_url", sa.String(), nullable=True))
-    op.add_column(
+    _add_column_if_missing(
+        "users", sa.Column("organization_role", sa.String(), nullable=True)
+    )
+    _add_column_if_missing("users", sa.Column("role", sa.String(), nullable=True))
+    _add_column_if_missing("users", sa.Column("github_id", sa.String(), nullable=True))
+    _add_column_if_missing("users", sa.Column("avatar_url", sa.String(), nullable=True))
+    _add_column_if_missing(
         "users", sa.Column("preferred_llm_provider", sa.String(), nullable=True)
     )
-    op.create_index(op.f("ix_users_github_id"), "users", ["github_id"], unique=True)
+    _create_index_if_missing(
+        op.f("ix_users_github_id"), "users", ["github_id"], unique=True
+    )
 
-    op.add_column("chat_messages", sa.Column("sources", sa.JSON(), nullable=True))
+    _add_column_if_missing(
+        "chat_messages", sa.Column("sources", sa.JSON(), nullable=True)
+    )
 
-    op.create_table(
+    _create_table_if_missing(
         "api_keys",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("key", sa.String(), nullable=False),
@@ -54,11 +87,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_api_keys")),
         sa.UniqueConstraint("key", name=op.f("uq_api_keys_key")),
     )
-    op.create_index(op.f("ix_api_keys_key"), "api_keys", ["key"], unique=True)
-    op.create_index(
+    _create_index_if_missing(op.f("ix_api_keys_key"), "api_keys", ["key"], unique=True)
+    _create_index_if_missing(
         op.f("ix_api_keys_organization_id"), "api_keys", ["organization_id"]
     )
-    op.create_index(op.f("ix_api_keys_user_id"), "api_keys", ["user_id"])
+    _create_index_if_missing(op.f("ix_api_keys_user_id"), "api_keys", ["user_id"])
 
     # Earlier application versions created this table through SQLAlchemy's
     # metadata API and stored plaintext API keys. Convert any such values as
@@ -77,7 +110,7 @@ def upgrade() -> None:
                     },
                 )
 
-    op.create_table(
+    _create_table_if_missing(
         "subscription_plans",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("name", sa.String(), nullable=False),
@@ -92,9 +125,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_subscription_plans")),
         sa.UniqueConstraint("name", name=op.f("uq_subscription_plans_name")),
     )
-    op.create_index(op.f("ix_subscription_plans_tier"), "subscription_plans", ["tier"])
+    _create_index_if_missing(
+        op.f("ix_subscription_plans_tier"), "subscription_plans", ["tier"]
+    )
 
-    op.create_table(
+    _create_table_if_missing(
         "subscriptions",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("organization_id", sa.String(), nullable=True),
@@ -121,12 +156,16 @@ def upgrade() -> None:
             name=op.f("uq_subscriptions_stripe_subscription_id"),
         ),
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_subscriptions_organization_id"), "subscriptions", ["organization_id"]
     )
-    op.create_index(op.f("ix_subscriptions_plan_id"), "subscriptions", ["plan_id"])
-    op.create_index(op.f("ix_subscriptions_status"), "subscriptions", ["status"])
-    op.create_foreign_key(
+    _create_index_if_missing(
+        op.f("ix_subscriptions_plan_id"), "subscriptions", ["plan_id"]
+    )
+    _create_index_if_missing(
+        op.f("ix_subscriptions_status"), "subscriptions", ["status"]
+    )
+    _create_foreign_key_if_missing(
         op.f("fk_organizations_subscription_id_subscriptions"),
         "organizations",
         "subscriptions",
@@ -134,7 +173,7 @@ def upgrade() -> None:
         ["id"],
     )
 
-    op.create_table(
+    _create_table_if_missing(
         "usage_metrics",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("organization_id", sa.String(), nullable=True),
@@ -149,17 +188,17 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_usage_metrics")),
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_usage_metrics_organization_id"), "usage_metrics", ["organization_id"]
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_usage_metrics_metric_type"), "usage_metrics", ["metric_type"]
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_usage_metrics_recorded_at"), "usage_metrics", ["recorded_at"]
     )
 
-    op.create_table(
+    _create_table_if_missing(
         "invoices",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("organization_id", sa.String(), nullable=True),
@@ -185,15 +224,15 @@ def upgrade() -> None:
             "stripe_invoice_id", name=op.f("uq_invoices_stripe_invoice_id")
         ),
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_invoices_organization_id"), "invoices", ["organization_id"]
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_invoices_subscription_id"), "invoices", ["subscription_id"]
     )
-    op.create_index(op.f("ix_invoices_status"), "invoices", ["status"])
+    _create_index_if_missing(op.f("ix_invoices_status"), "invoices", ["status"])
 
-    op.create_table(
+    _create_table_if_missing(
         "github_tokens",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("user_id", sa.String(), nullable=True),
@@ -208,13 +247,17 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_github_tokens")),
     )
-    op.create_index(op.f("ix_github_tokens_user_id"), "github_tokens", ["user_id"])
+    _create_index_if_missing(
+        op.f("ix_github_tokens_user_id"), "github_tokens", ["user_id"]
+    )
 
-    op.add_column("repositories", sa.Column("is_private", sa.Boolean(), nullable=True))
-    op.add_column(
+    _add_column_if_missing(
+        "repositories", sa.Column("is_private", sa.Boolean(), nullable=True)
+    )
+    _add_column_if_missing(
         "repositories", sa.Column("github_token_id", sa.String(), nullable=True)
     )
-    op.create_foreign_key(
+    _create_foreign_key_if_missing(
         op.f("fk_repositories_github_token_id_github_tokens"),
         "repositories",
         "github_tokens",

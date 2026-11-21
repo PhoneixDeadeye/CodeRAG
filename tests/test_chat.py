@@ -59,6 +59,24 @@ async def test_feedback_without_comment(client: TestClient):
 
 
 @pytest.mark.asyncio
+async def test_feedback_rejects_invalid_rating_and_oversized_content(
+    client: TestClient,
+):
+    """Public feedback must not accept unbounded or invalid payloads."""
+    invalid_rating = await client.post(
+        "/api/v1/feedback",
+        json={"question": "Question", "answer": "Answer", "rating": 6},
+    )
+    assert invalid_rating.status_code == 422
+
+    oversized_question = await client.post(
+        "/api/v1/feedback",
+        json={"question": "x" * 16_001, "answer": "Answer", "rating": 5},
+    )
+    assert oversized_question.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_session_lifecycle(client: TestClient):
     """Test full session lifecycle: create, get, delete."""
     # Create

@@ -5,6 +5,7 @@ Covers: hitting limit → 429 response → recovery after window
 
 import pytest
 import time
+from app.api import rate_limiter
 from app.api.rate_limiter import RateLimiter, check_login_limit, check_chat_limit
 from fastapi import HTTPException
 
@@ -84,4 +85,37 @@ class TestChatRateLimit:
 
         with pytest.raises(HTTPException) as exc_info:
             check_chat_limit(unique_user)
+        assert exc_info.value.status_code == 429
+
+
+class TestDistributedRateLimit:
+    """Production rate limits must be shared between API workers."""
+
+    @pytest.mark.asyncio
+    async def test_redis_limit_is_enforced_across_requests(self, monkeypatch):
+        class FakeRedis:
+            def __init__(self):
+                self.counts = {}
+
+            async def incr(self, key):
+                self.counts[key] = self.counts.get(key, 0) + 1
+                return self.counts[key]
+
+            async def expire(self, key, seconds):
+                return True
+
+        fake_redis = FakeRedis()
+        monkeypatch.setattr(rate_limiter, "_redis_client", fake_redis)
+        monkeypatch.setattr(rate_limiter, "_redis_retry_after", 0.0)
+        monkeypatch.setattr(rate_limiter.settings, "DISTRIBUTED_RATE_LIMITING", True)
+
+        for _ in range(2):
+            await rate_limiter._enforce_distributed_limit(
+                "test", "tenant", 2, 60, RateLimiter(), "limited"
+            )
+
+        with pytest.raises(HTTPException) as exc_info:
+            await rate_limiter._enforce_distributed_limit(
+                "test", "tenant", 2, 60, RateLimiter(), "limited"
+            )
         assert exc_info.value.status_code == 429

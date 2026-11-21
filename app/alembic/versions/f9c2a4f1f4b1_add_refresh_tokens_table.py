@@ -19,6 +19,11 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _create_index_if_missing(*args, **kwargs):
+    kwargs.setdefault("if_not_exists", True)
+    return op.create_index(*args, **kwargs)
+
+
 def upgrade() -> None:
     op.create_table(
         "refresh_tokens",
@@ -36,26 +41,27 @@ def upgrade() -> None:
             ["user_id"], ["users.id"], name=op.f("fk_refresh_tokens_user_id_users")
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_refresh_tokens")),
+        if_not_exists=True,
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_refresh_tokens_user_id"), "refresh_tokens", ["user_id"], unique=False
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_refresh_tokens_token_hash"),
         "refresh_tokens",
         ["token_hash"],
         unique=True,
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_refresh_tokens_jti"), "refresh_tokens", ["jti"], unique=True
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_refresh_tokens_expires_at"),
         "refresh_tokens",
         ["expires_at"],
         unique=False,
     )
-    op.create_index(
+    _create_index_if_missing(
         op.f("ix_refresh_tokens_revoked_at"),
         "refresh_tokens",
         ["revoked_at"],

@@ -13,7 +13,7 @@ from app.services.auth import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
 )
 from app.services.permissions import hash_api_key, require_role
-from app.api.rate_limiter import check_login_limit
+from app.api.rate_limiter import enforce_login_limit
 from pydantic import BaseModel, ConfigDict, field_validator, EmailStr
 from datetime import timedelta, datetime, timezone
 from fastapi.security import OAuth2PasswordRequestForm
@@ -70,6 +70,7 @@ class APIKeyResponse(BaseModel):
     is_revoked: bool
     created_at: str
 
+
 async def _persist_refresh_token(
     db: AsyncSession,
     user: User,
@@ -105,7 +106,7 @@ async def register(
     """Register a new user account."""
     # Rate limit registration by IP to prevent mass account creation
     client_ip = request.client.host if request.client else "unknown"
-    check_login_limit(client_ip)
+    await enforce_login_limit(client_ip)
 
     # Async query
     result = await db.execute(select(User).filter(User.email == user.email))
@@ -159,7 +160,7 @@ async def login(
     """Authenticate user and return access token."""
     # Check rate limit using client IP
     client_ip = request.client.host if request.client else "unknown"
-    check_login_limit(client_ip)
+    await enforce_login_limit(client_ip)
 
     # Async query
     result = await db.execute(select(User).filter(User.email == form_data.username))

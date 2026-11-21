@@ -86,7 +86,10 @@ class TestAuthFlow:
         )
         response = await real_auth_client.post(
             "/api/v1/auth/login",
-            data={"username": "login_test@example.com", "password": "SecurePassword123!"},
+            data={
+                "username": "login_test@example.com",
+                "password": "SecurePassword123!",
+            },
         )
         assert response.status_code == 200
         data = response.json()

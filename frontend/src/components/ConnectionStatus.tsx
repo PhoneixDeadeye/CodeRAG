@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { checkBackendHealth, checkAIHealth, type AIHealthStatus } from '../lib/api';
+import { checkBackendHealth } from '../lib/api';
 import {
-    Activity, RefreshCw, Server, Cpu,
-    AlertTriangle, ShieldCheck, Clock
+    RefreshCw, Server, Cpu, ShieldCheck, Clock
 } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -12,7 +11,6 @@ interface ConnectionStatusProps {
 
 export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({ className = '' }) => {
     const [backendStatus, setBackendStatus] = useState<'checking' | 'healthy' | 'error'>('checking');
-    const [aiStatus, setAiStatus] = useState<AIHealthStatus | null>(null);
     const [isExpanded, setIsExpanded] = useState(false);
     const [lastChecked, setLastChecked] = useState<Date | null>(null);
 
@@ -23,14 +21,6 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({ className = 
             setBackendStatus('healthy');
         } catch {
             setBackendStatus('error');
-        }
-
-        // Check AI (only if backend is healthy)
-        try {
-            const aiHealth = await checkAIHealth();
-            setAiStatus(aiHealth);
-        } catch {
-            setAiStatus({ status: 'error', provider: 'unknown', model: 'unknown', error: 'Failed to check' });
         }
 
         setLastChecked(new Date());
@@ -59,16 +49,11 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({ className = 
     const getStatusText = () => {
         if (backendStatus === 'checking') return 'Checking...';
         if (backendStatus === 'error') return 'Backend Offline';
-        if (!aiStatus) return 'Backend Online';
-        if (aiStatus.status === 'healthy') return 'Operational';
-        if (aiStatus.status === 'degraded') return 'Degraded';
-        return 'AI Unavailable';
+        return 'Operational';
     };
 
     const overallStatus = backendStatus === 'error' ? 'error' :
-        backendStatus === 'checking' ? 'checking' :
-            aiStatus?.status === 'healthy' ? 'healthy' :
-                aiStatus?.status === 'degraded' ? 'degraded' : 'error';
+        backendStatus === 'checking' ? 'checking' : 'healthy';
 
     return (
         <div className={clsx("relative", className)}>
@@ -136,56 +121,24 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({ className = 
                                 </div>
                             </div>
 
-                            {/* AI Service Status */}
+                            {/* AI health is intentionally not polled from every browser: an
+                                LLM probe incurs provider cost and stays private to operations. */}
                             <div className="flex items-center justify-between group/status">
                                 <div className="flex items-center gap-3">
                                     <div className="p-2 rounded-lg bg-primary/10 border border-primary/20">
                                         <Cpu className="w-4 h-4 text-primary" />
                                     </div>
                                     <div className="flex flex-col">
-                                        <span className="text-sm font-bold text-gray-200">Intelligence</span>
-                                        <span className="text-[10px] text-text-muted font-bold uppercase tracking-widest">LLM Provider</span>
+                                    <span className="text-sm font-bold text-gray-200">Intelligence</span>
+                                    <span className="text-[10px] text-text-muted font-bold uppercase tracking-widest">Private Operational Check</span>
                                     </div>
                                 </div>
                                 <div className="flex flex-col items-end">
-                                    <span className={clsx(
-                                        "px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-tighter",
-                                        aiStatus?.status === 'healthy' ? "bg-emerald-500/20 text-emerald-400" :
-                                            aiStatus?.status === 'degraded' ? "bg-amber-500/20 text-amber-400" : "bg-rose-500/20 text-rose-400"
-                                    )}>
-                                        {aiStatus?.status || 'checking'}
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-tighter bg-slate-500/20 text-slate-300">
+                                        Server-side
                                     </span>
                                 </div>
                             </div>
-
-                            {/* Provider Details Panel */}
-                            {aiStatus && (
-                                <div className="mt-4 p-4 bg-black/40 border border-white/5 rounded-xl space-y-3 relative overflow-hidden group/details">
-                                    <div className="absolute top-0 right-0 p-2 opacity-10 group-hover/details:opacity-20 transition-opacity">
-                                        <Activity className="w-10 h-10 text-primary" />
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                        <span className="text-[11px] text-text-muted font-bold uppercase">Provider</span>
-                                        <span className="text-xs text-white font-mono bg-white/5 px-2 py-0.5 rounded border border-white/5">
-                                            {aiStatus.provider}
-                                        </span>
-                                    </div>
-                                    <div className="flex justify-between items-center">
-                                        <span className="text-[11px] text-text-muted font-bold uppercase">Active Model</span>
-                                        <span className="text-xs text-primary font-mono bg-primary/10 px-2 py-0.5 rounded border border-primary/20">
-                                            {aiStatus.model}
-                                        </span>
-                                    </div>
-                                    {aiStatus.error && (
-                                        <div className="mt-3 p-2.5 bg-rose-500/10 border border-rose-500/20 rounded-lg flex items-start gap-2">
-                                            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
-                                            <span className="text-[10px] text-rose-300 font-medium leading-relaxed">
-                                                {aiStatus.error}
-                                            </span>
-                                        </div>
-                                    )}
-                                </div>
-                            )}
                         </div>
 
                         {/* Footer */}

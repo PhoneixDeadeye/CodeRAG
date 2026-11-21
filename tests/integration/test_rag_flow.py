@@ -33,7 +33,7 @@ class MockLLM(LLM):
 
 
 @pytest.fixture
-def mock_dependencies():
+def mock_dependencies(tmp_path):
     import importlib
 
     importlib.reload(rag_engine)
@@ -51,6 +51,8 @@ def mock_dependencies():
             "app.services.rag_engine.get_qdrant_client",
             return_value=QdrantClient(":memory:"),
         ),
+        patch("app.services.rag_engine.get_cross_encoder", return_value=None),
+        patch.object(rag_engine.settings, "DATA_DIR", str(tmp_path)),
     ):
         yield
 

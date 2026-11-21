@@ -7,12 +7,13 @@ into authenticated user accounts when a user logs in.
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.database import get_db, User, ChatSession, ChatMessage
+from app.core.database import get_db, User, Repository, ChatSession, ChatMessage
 from app.services.auth import get_current_user
-from pydantic import BaseModel
-from typing import List, Optional
+from pydantic import BaseModel, Field
+from typing import List, Literal, Optional
 from datetime import datetime, timezone
 import logging
+from sqlalchemy import select
 
 router = APIRouter(prefix="/api/v1/guest", tags=["guest"])
 logger = logging.getLogger("CodeRAG")
@@ -22,17 +23,17 @@ logger = logging.getLogger("CodeRAG")
 class GuestMessage(BaseModel):
     """A message from a guest session to be merged."""
 
-    role: str  # 'user' or 'assistant'
-    content: str
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=16_000)
     timestamp: Optional[int] = None  # Unix timestamp from client
 
 
 class GuestMergeRequest(BaseModel):
     """Request to merge guest session data into user account."""
 
-    guest_session_id: str
-    messages: List[GuestMessage]
-    repo_id: Optional[str] = None
+    guest_session_id: str = Field(min_length=1, max_length=256)
+    messages: List[GuestMessage] = Field(min_length=1, max_length=100)
+    repo_id: Optional[str] = Field(default=None, max_length=128)
 
 
 class GuestMergeResponse(BaseModel):
@@ -59,11 +60,21 @@ async def merge_guest_session(
 
     Only the current session is merged (per user requirements).
     """
-    if not request.messages:
-        raise HTTPException(status_code=400, detail="No messages to merge")
+    if request.repo_id:
+        repo_result = await db.execute(
+            select(Repository).where(
+                Repository.id == request.repo_id,
+                Repository.user_id == user.id,
+            )
+        )
+        if repo_result.scalar_one_or_none() is None:
+            # A foreign repository ID must not be attachable to a user's
+            # session, even if the database happens to permit the FK.
+            raise HTTPException(status_code=404, detail="Repository not found")
 
     # Create a new chat session for the merged data
     new_session = ChatSession(
+        organization_id=user.organization_id,
         user_id=user.id,
         repo_id=request.repo_id,
         name=f"Imported from Guest - {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",

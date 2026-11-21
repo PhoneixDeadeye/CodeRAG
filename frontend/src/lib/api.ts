@@ -59,6 +59,7 @@ export const setAuthToken = (token: string | null) => {
 
 export interface AuthResponse {
     access_token: string;
+    refresh_token: string;
     token_type: string;
 }
 
@@ -72,6 +73,20 @@ export const login = async (email: string, pass: string) => {
 
 export const register = async (email: string, pass: string) => {
     const response = await api.post<AuthResponse>('/auth/register', { email, password: pass });
+    return response.data;
+};
+
+export const refreshAccessToken = async (refreshToken: string) => {
+    const response = await api.post<AuthResponse>('/auth/refresh', {
+        refresh_token: refreshToken,
+    });
+    return response.data;
+};
+
+export const exchangeGitHubCode = async (code: string) => {
+    const response = await api.post<AuthResponse>(
+        `/auth/github/exchange?code=${encodeURIComponent(code)}`,
+    );
     return response.data;
 };
 

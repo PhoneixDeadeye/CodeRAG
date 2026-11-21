@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { CodeBlock } from '../CodeBlock';
 import { type SourceDocument } from '../../lib/api';
 import {
     User, Bot, Check, Copy, ThumbsUp,
@@ -9,6 +8,10 @@ import {
     ExternalLink
 } from 'lucide-react';
 import clsx from 'clsx';
+
+// Prism includes grammars for many languages. Only load it when an answer
+// actually contains a fenced code block.
+const CodeBlock = lazy(() => import('../CodeBlock').then(module => ({ default: module.CodeBlock })));
 
 export interface Message {
     role: 'user' | 'assistant';
@@ -126,9 +129,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                                             {children}
                                         </code>
                                     ) : (
-                                        <CodeBlock language={match[1]}>
-                                            {String(children).replace(/\n$/, '')}
-                                        </CodeBlock>
+                                        <Suspense fallback={<pre className="overflow-x-auto bg-black p-4">{children}</pre>}>
+                                            <CodeBlock language={match[1]}>
+                                                {String(children).replace(/\n$/, '')}
+                                            </CodeBlock>
+                                        </Suspense>
                                     );
                                 },
                             }}

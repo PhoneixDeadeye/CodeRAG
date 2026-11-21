@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 from app.core.database import get_db, User, Feedback
 from app.services.auth import get_optional_user
@@ -13,10 +13,12 @@ logger = logging.getLogger("CodeRAG")
 
 
 class FeedbackRequest(BaseModel):
-    question: str
-    answer: str
-    rating: int
-    comment: Optional[str] = None
+    """Bounded feedback payload suitable for direct public submission."""
+
+    question: str = Field(min_length=1, max_length=16_000)
+    answer: str = Field(min_length=1, max_length=32_000)
+    rating: int = Field(ge=1, le=5)
+    comment: Optional[str] = Field(default=None, max_length=4_000)
 
 
 @router.post("/feedback")

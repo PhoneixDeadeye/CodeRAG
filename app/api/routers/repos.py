@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.security import validate_repo_url
 
 import app.services.rag_engine as rag_engine
-from app.api.rate_limiter import check_ingest_limit
+from app.api.rate_limiter import enforce_ingest_limit
 
 router = APIRouter(prefix="/api/v1", tags=["repos"])
 logger = logging.getLogger("CodeRAG")
@@ -199,7 +199,7 @@ async def ingest_repo(
         owner_id = f"guest_{uuid.uuid4().hex[:12]}"
 
     tenant_id = user.organization_id if user else owner_id
-    check_ingest_limit(tenant_id)
+    await enforce_ingest_limit(tenant_id)
 
     existing_repo = None
     if user:

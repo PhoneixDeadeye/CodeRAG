@@ -5,7 +5,8 @@ export function validatePassword(password: string): string | null {
     if (!/[A-Z]/.test(password)) return 'Password must include an uppercase letter.';
     if (!/[a-z]/.test(password)) return 'Password must include a lowercase letter.';
     if (!/\d/.test(password)) return 'Password must include a number.';
-    if (!/[!@#$%^&*()\-_=+\[\]{}|;:',.<>?/`~]/.test(password)) {
+    const specialCharacters = "!@#$%^&*()-_=+[]{}|;:',.<>?/`~";
+    if (![...password].some((character) => specialCharacters.includes(character))) {
         return 'Password must include a special character.';
     }
     return null;

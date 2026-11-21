@@ -36,6 +36,13 @@ class TestSecretKeyValidation:
             Settings(SECRET_KEY="tooshort")
         assert "too short" in str(excinfo.value).lower()
 
+    def test_example_placeholder_key_rejected(self):
+        """Copying the sample value must never create a usable JWT key."""
+        from app.core.config import Settings
+
+        with pytest.raises(ValidationError):
+            Settings(SECRET_KEY="replace_with_32_plus_char_random_value")
+
     def test_31_char_key_rejected(self):
         """Edge case: exactly 31 chars should fail."""
         from app.core.config import Settings
@@ -49,6 +56,37 @@ class TestSecretKeyValidation:
 
         settings = Settings(SECRET_KEY="B" * 32)
         assert len(settings.SECRET_KEY) == 32
+
+
+class TestProductionConfiguration:
+    """Public deployments must not boot with development trust boundaries."""
+
+    def test_production_requires_https_and_explicit_hosts(self):
+        from app.core.config import Settings
+
+        with pytest.raises(ValidationError, match="FRONTEND_URL"):
+            Settings(
+                SECRET_KEY="A" * 32,
+                ENV="production",
+                FRONTEND_URL="http://localhost:5173",
+                CORS_ORIGINS=["http://localhost:5173"],
+                TRUSTED_HOSTS=["localhost"],
+            )
+
+    def test_secure_production_configuration_is_accepted(self):
+        from app.core.config import Settings
+
+        settings = Settings(
+            SECRET_KEY="A" * 32,
+            ENV="production",
+            FRONTEND_URL="https://app.example.com",
+            CORS_ORIGINS=["https://app.example.com"],
+            TRUSTED_HOSTS=["app.example.com"],
+            GITHUB_REDIRECT_URI="https://app.example.com/api/v1/auth/github/callback",
+            ENABLE_HSTS=True,
+            GOOGLE_API_KEY="test-api-key",
+        )
+        assert settings.ENV == "production"
 
 
 class TestBM25JsonSerialization:

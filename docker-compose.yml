@@ -1,14 +1,40 @@
 version: '3.8'
 
+x-app-environment: &app-environment
+  ENV: ${ENV:-development}
+  ENABLE_HSTS: ${ENABLE_HSTS:-false}
+  SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in environment}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+  TRUSTED_HOSTS: ${TRUSTED_HOSTS:-localhost,127.0.0.1}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
+  DISTRIBUTED_RATE_LIMITING: ${DISTRIBUTED_RATE_LIMITING:-true}
+  GIT_HOST_ALLOWLIST: ${GIT_HOST_ALLOWLIST:-github.com,www.github.com}
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  DEFAULT_LLM_PROVIDER: ${DEFAULT_LLM_PROVIDER:-gemini}
+  GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+  GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+  GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-http://localhost:5173/api/v1/auth/github/callback}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  OTEL_ENDPOINT: ${OTEL_ENDPOINT:-}
+  SQL_ALCHEMY_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+  QDRANT_URL: http://qdrant:6333
+  QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+
 services:
   migrate:
     build:
       context: .
       dockerfile: Dockerfile
     command: alembic upgrade head
-    environment:
-      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in environment}
-      - SQL_ALCHEMY_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+    environment: *app-environment
     depends_on:
       postgres:
         condition: service_healthy
@@ -21,13 +47,7 @@ services:
       dockerfile: Dockerfile
     volumes:
       - data:/app/data
-    environment:
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
-      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in environment}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - SQL_ALCHEMY_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
-      - QDRANT_URL=http://qdrant:6333
-      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
+    environment: *app-environment
     healthcheck:
       test: ["CMD", "python", "-c", "import requests, sys; r=requests.get('http://localhost:8000/ready', timeout=5); sys.exit(0 if r.ok and r.json().get('status') == 'ready' else 1)"]
       interval: 30s
@@ -53,7 +73,9 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "5173:80"
+      # TLS is terminated by a host reverse proxy. Do not expose this port
+      # directly to the Internet in a production deployment.
+      - "127.0.0.1:5173:80"
     depends_on:
       backend:
         condition: service_healthy
@@ -62,7 +84,7 @@ services:
       - coderag-network
 
   postgres:
-    image: postgres:15-alpine
+    image: postgres:15-alpine3.24
     environment:
       - POSTGRES_USER=${POSTGRES_USER:?POSTGRES_USER must be set}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
@@ -79,7 +101,7 @@ services:
       - coderag-network
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.2.17-alpine3.22
     volumes:
       - redis_data:/data
     healthcheck:
@@ -92,7 +114,7 @@ services:
       - coderag-network
 
   qdrant:
-    image: qdrant/qdrant:v1.8.2
+    image: qdrant/qdrant:v1.20.1
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:
@@ -111,14 +133,7 @@ services:
     command: celery -A app.tasks worker --loglevel=info --concurrency=4
     volumes:
       - data:/app/data
-    environment:
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
-      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in environment}
-      - SQL_ALCHEMY_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
-      - QDRANT_URL=http://qdrant:6333
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - REDIS_URL=redis://redis:6379/0
+    environment: *app-environment
     depends_on:
       postgres:
         condition: service_healthy
@@ -137,11 +152,7 @@ services:
       context: .
       dockerfile: Dockerfile
     command: celery -A app.tasks beat --loglevel=info
-    environment:
-      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in environment}
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - SQL_ALCHEMY_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+    environment: *app-environment
     depends_on:
       redis:
         condition: service_healthy

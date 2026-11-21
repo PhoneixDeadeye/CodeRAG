@@ -1,6 +1,5 @@
 import { Suspense, lazy } from 'react';
 import { SettingsSkeleton, SearchSkeleton } from '../Skeleton';
-import { ChatInterface } from '../ChatInterface';
 import { FileExplorer } from '../FileExplorer';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { FolderOpen, Layers, X, Search, MessageSquarePlus } from 'lucide-react';
@@ -13,6 +12,7 @@ import { logger } from '../../lib/logger';
 // Sticky imports for types or components used in conditional rendering
 // Lazy loaded components
 const CodeViewer = lazy(() => import('../CodeViewer').then(module => ({ default: module.CodeViewer })));
+const ChatInterface = lazy(() => import('../ChatInterface').then(module => ({ default: module.ChatInterface })));
 const DependencyGraph = lazy(() => import('../DependencyGraph').then(module => ({ default: module.DependencyGraph })));
 const GlobalSearch = lazy(() => import('../GlobalSearch').then(module => ({ default: module.GlobalSearch })));
 const RepositoryIngestion = lazy(() => import('../RepositoryIngestion').then(module => ({ default: module.RepositoryIngestion })));
@@ -170,15 +170,17 @@ export function MainView({
                     <div className="absolute inset-0 flex">
                         <div className="flex-1 flex flex-col min-w-0">
                             <ErrorBoundary name="Chat Interface">
-                                <ChatInterface
-                                    onSourceClick={onSourceClick}
-                                    sessionId={currentSession}
-                                    contextFiles={contextFiles}
-                                    sessionName={currentSessionName}
-                                    repoName={currentRepo}
-                                    repoId={activeRepoId}
-                                    onNewChat={onNewChat}
-                                />
+                                <Suspense fallback={<div className="p-8 text-text-secondary">Loading chat…</div>}>
+                                    <ChatInterface
+                                        onSourceClick={onSourceClick}
+                                        sessionId={currentSession}
+                                        contextFiles={contextFiles}
+                                        sessionName={currentSessionName}
+                                        repoName={currentRepo}
+                                        repoId={activeRepoId}
+                                        onNewChat={onNewChat}
+                                    />
+                                </Suspense>
                             </ErrorBoundary>
                         </div>
 

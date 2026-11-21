@@ -1,6 +1,6 @@
 """SSE streaming chat endpoint."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -19,7 +19,7 @@ from app.core.database import (
     AsyncSessionLocal,
 )
 from app.services.auth import get_optional_user, get_guest_session_id
-from app.api.rate_limiter import check_chat_limit
+from app.api.rate_limiter import enforce_chat_limit
 from app.core.utils import generate_github_link
 import app.services.rag_engine as rag_engine
 from app.services.chat_service import resolve_chat_repo
@@ -44,25 +44,46 @@ async def chat_stream(
     """Streaming chat endpoint using Server-Sent Events (SSE)."""
     # Rate limiting
     if user:
-        check_chat_limit(user.id)
+        await enforce_chat_limit(user.organization_id or user.id)
     elif guest_session_id:
-        check_chat_limit(f"guest:{guest_session_id}")
+        await enforce_chat_limit(f"guest:{guest_session_id}")
 
     # Resolve session & repo
     session: Optional[ChatSession] = None
     repo: Optional[Repository] = None
 
     if request.session_id:
+        query = select(ChatSession).join(
+            Repository, ChatSession.repo_id == Repository.id
+        )
         query_filter = [ChatSession.id == request.session_id]
         if user:
             query_filter.append(ChatSession.user_id == user.id)
-        result = await db.execute(select(ChatSession).filter(*query_filter))
+        elif guest_session_id:
+            # Guest sessions have no user_id, so their repository owner is
+            # the authoritative tenant boundary.
+            query_filter.append(Repository.user_id == guest_session_id)
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication required.",
+            )
+
+        result = await db.execute(query.filter(*query_filter))
         session = result.scalars().first()
         if session:
             result = await db.execute(
-                select(Repository).filter(Repository.id == session.repo_id)
+                select(Repository).filter(
+                    Repository.id == session.repo_id,
+                    Repository.user_id == (user.id if user else guest_session_id),
+                )
             )
             repo = result.scalars().first()
+        if not session or not repo:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Session not found.",
+            )
 
     if not session:
         repo = await resolve_chat_repo(db, user, guest_session_id, request.repo_id)

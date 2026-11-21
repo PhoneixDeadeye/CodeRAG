@@ -17,7 +17,7 @@ from app.core.database import (
     UsageLog,
 )
 from app.services.auth import get_optional_user, get_guest_session_id
-from app.api.rate_limiter import check_chat_limit
+from app.api.rate_limiter import enforce_chat_limit
 from app.api.errors import raise_ai_service_error
 from app.core.utils import generate_github_link
 import app.services.rag_engine as rag_engine
@@ -144,9 +144,9 @@ async def chat(
 
     # Rate limiting
     if user:
-        check_chat_limit(user.organization_id or user.id)
+        await enforce_chat_limit(user.organization_id or user.id)
     elif guest_session_id:
-        check_chat_limit(f"guest:{guest_session_id}")
+        await enforce_chat_limit(f"guest:{guest_session_id}")
     else:
         logger.info("Anonymous chat request without guest session ID")
 

@@ -1,9 +1,10 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
-import { setAuthToken, login as apiLogin, register as apiRegister, mergeGuestSession } from '../lib/api';
+import { setAuthToken, login as apiLogin, register as apiRegister, mergeGuestSession, refreshAccessToken, exchangeGitHubCode } from '../lib/api';
 import { getGuestSessionId, exportGuestDataForMerge, clearGuestSession, hasGuestData } from '../lib/guestSession';
 import { logger } from '../lib/logger';
 
 const apiOrigin = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || '';
+const REFRESH_TOKEN_KEY = 'refresh_token';
 
 export interface User {
     id: string;
@@ -21,6 +22,7 @@ interface AuthContextType {
     register: (email: string, pass: string) => Promise<void>;
     logout: () => void;
     mergeGuestData: () => Promise<{ merged: boolean; sessionId?: string }>;
+    completeGitHubLogin: (code: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -35,6 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const logout = useCallback(() => {
         localStorage.removeItem('token');
+        localStorage.removeItem(REFRESH_TOKEN_KEY);
         setToken(null);
         setUser(null);
         setAuthToken(null);
@@ -49,8 +52,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 const userData = await response.json();
                 setUser(userData);
             } else {
-                // Invalid token
-                logout();
+                const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+                if (!refreshToken) {
+                    logout();
+                    return;
+                }
+
+                try {
+                    const refreshed = await refreshAccessToken(refreshToken);
+                    setAuthToken(refreshed.access_token);
+                    localStorage.setItem('token', refreshed.access_token);
+                    localStorage.setItem(REFRESH_TOKEN_KEY, refreshed.refresh_token);
+                    setToken(refreshed.access_token);
+
+                    const refreshedResponse = await fetch(`${apiOrigin}/api/v1/auth/me`, {
+                        headers: { 'Authorization': `Bearer ${refreshed.access_token}` }
+                    });
+                    if (!refreshedResponse.ok) {
+                        logout();
+                        return;
+                    }
+                    setUser(await refreshedResponse.json());
+                } catch {
+                    logout();
+                }
             }
         } catch {
             logout();
@@ -107,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // Then persist to localStorage
         localStorage.setItem('token', data.access_token);
+        localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token);
 
         // Update state
         setToken(data.access_token);
@@ -128,6 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // Then persist
         localStorage.setItem('token', data.access_token);
+        localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token);
         setToken(data.access_token);
 
         // Now fetchMe will succeed
@@ -138,6 +165,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             await mergeGuestData();
         }
     };
+
+    const completeGitHubLogin = useCallback(async (code: string) => {
+        const data = await exchangeGitHubCode(code);
+        setAuthToken(data.access_token);
+        localStorage.setItem('token', data.access_token);
+        localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh_token);
+        setToken(data.access_token);
+        await fetchMe(data.access_token);
+    }, [fetchMe]);
 
     return (
         <AuthContext.Provider value={{
@@ -150,7 +186,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             login,
             register,
             logout,
-            mergeGuestData
+            mergeGuestData,
+            completeGitHubLogin,
         }}>
             {children}
         </AuthContext.Provider>

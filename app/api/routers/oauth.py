@@ -5,8 +5,8 @@ Enables users to connect their GitHub account for private repo access.
 
 import logging
 import secrets
-from datetime import datetime, timezone, timedelta
-from typing import Optional
+import json
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 import httpx
@@ -19,97 +19,105 @@ from app.core.config import settings
 from app.core.database import (
     get_db,
     User,
+    Organization,
     GitHubToken,
+    RefreshToken,
     generate_uuid,
 )
 from app.core.encryption import encrypt_token
-from app.services.auth import get_current_user, create_access_token
+from app.services.auth import (
+    create_access_token,
+    create_refresh_token,
+    get_current_user,
+    get_refresh_token_claims,
+    hash_refresh_token,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth/github", tags=["GitHub OAuth"])
 
-# ---------------------------------------------------------------------------
-# In-memory stores with expiry and capacity cap.
-# Production deployments should replace these with Redis.
-# ---------------------------------------------------------------------------
-_OAUTH_STATE_TTL = timedelta(minutes=10)
-_MAX_STATES = 1000
-_oauth_states: dict[str, dict] = {}
-
-# One-time authorization codes returned to the frontend instead of JWTs.
-_AUTH_CODE_TTL = timedelta(minutes=2)
-_MAX_CODES = 1000
-_auth_codes: dict[str, dict] = {}
+_OAUTH_STATE_TTL_SECONDS = 10 * 60
+_AUTH_CODE_TTL_SECONDS = 2 * 60
 
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
 GITHUB_USER_URL = "https://api.github.com/user"
 
 
-def _evict_expired(store: dict, ttl_key: str = "created_at") -> None:
-    """Remove entries older than their TTL and enforce capacity."""
-    now = datetime.now(timezone.utc)
-    expired = [k for k, v in store.items() if v.get("expires_at", now) <= now]
-    for k in expired:
-        del store[k]
+async def _store_one_time_value(
+    prefix: str, value: str, payload: dict, ttl: int
+) -> None:
+    """Store OAuth state in Redis so callbacks work across API workers."""
+    import redis.asyncio as redis
 
-
-def _add_state(state: str, data: dict) -> None:
-    _evict_expired(_oauth_states)
-    if len(_oauth_states) >= _MAX_STATES:
-        oldest = min(
-            _oauth_states,
-            key=lambda k: _oauth_states[k].get(
-                "expires_at", datetime.min.replace(tzinfo=timezone.utc)
-            ),
+    client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+    try:
+        stored = await client.set(
+            f"coderag:{prefix}:{value}", json.dumps(payload), ex=ttl, nx=True
         )
-        del _oauth_states[oldest]
-    _oauth_states[state] = data
-
-
-def _add_code(code: str, data: dict) -> None:
-    _evict_expired(_auth_codes)
-    if len(_auth_codes) >= _MAX_CODES:
-        oldest = min(
-            _auth_codes,
-            key=lambda k: _auth_codes[k].get(
-                "expires_at", datetime.min.replace(tzinfo=timezone.utc)
-            ),
-        )
-        del _auth_codes[oldest]
-    _auth_codes[code] = data
-
-
-@router.get("/login")
-async def github_login(
-    current_user: Optional[User] = Depends(get_current_user),
-):
-    """Redirect to GitHub OAuth authorization page."""
-    if not settings.GITHUB_CLIENT_ID:
+        if not stored:
+            raise HTTPException(status_code=503, detail="Unable to start OAuth flow")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("OAuth Redis store failed: %s", type(exc).__name__)
         raise HTTPException(
-            status_code=501,
-            detail="GitHub OAuth is not configured. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.",
+            status_code=503, detail="OAuth service is temporarily unavailable"
         )
+    finally:
+        await client.aclose()
 
-    state = secrets.token_urlsafe(32)
-    now = datetime.now(timezone.utc)
-    _add_state(
-        state,
-        {
-            "user_id": current_user.id if current_user else None,
-            "created_at": now.isoformat(),
-            "expires_at": now + _OAUTH_STATE_TTL,
-        },
-    )
 
+async def _consume_one_time_value(prefix: str, value: str) -> dict | None:
+    """Atomically retrieve and delete an expiring OAuth value."""
+    import redis.asyncio as redis
+
+    client = redis.from_url(settings.REDIS_URL, decode_responses=True)
+    try:
+        payload = await client.getdel(f"coderag:{prefix}:{value}")
+        return json.loads(payload) if payload else None
+    except Exception as exc:
+        logger.error("OAuth Redis consume failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503, detail="OAuth service is temporarily unavailable"
+        )
+    finally:
+        await client.aclose()
+
+
+def _authorization_url(state: str) -> str:
     params = {
         "client_id": settings.GITHUB_CLIENT_ID,
         "redirect_uri": settings.GITHUB_REDIRECT_URI,
         "scope": "repo read:user user:email",
         "state": state,
     }
+    return f"{GITHUB_AUTHORIZE_URL}?{urlencode(params)}"
 
-    return RedirectResponse(url=f"{GITHUB_AUTHORIZE_URL}?{urlencode(params)}")
+
+async def _start_oauth_flow(user_id: str | None) -> str:
+    if not settings.GITHUB_CLIENT_ID:
+        raise HTTPException(
+            status_code=501,
+            detail="GitHub OAuth is not configured. Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.",
+        )
+    state = secrets.token_urlsafe(32)
+    await _store_one_time_value(
+        "oauth-state", state, {"user_id": user_id}, _OAUTH_STATE_TTL_SECONDS
+    )
+    return _authorization_url(state)
+
+
+@router.get("/login")
+async def github_login():
+    """Start a GitHub sign-in flow for a new or logged-out user."""
+    return RedirectResponse(url=await _start_oauth_flow(None))
+
+
+@router.post("/connect")
+async def connect_github(current_user: User = Depends(get_current_user)):
+    """Start an authenticated GitHub-account linking flow."""
+    return {"authorization_url": await _start_oauth_flow(current_user.id)}
 
 
 @router.get("/callback")
@@ -122,9 +130,8 @@ async def github_callback(
     if not settings.GITHUB_CLIENT_ID or not settings.GITHUB_CLIENT_SECRET:
         raise HTTPException(status_code=501, detail="GitHub OAuth is not configured.")
 
-    # Verify state for CSRF protection (also enforces TTL)
-    _evict_expired(_oauth_states)
-    state_data = _oauth_states.pop(state, None)
+    # State is single-use, has a short Redis TTL, and works across workers.
+    state_data = await _consume_one_time_value("oauth-state", state)
     if not state_data:
         raise HTTPException(status_code=400, detail="Invalid or expired OAuth state")
 
@@ -183,9 +190,17 @@ async def github_callback(
         # Link GitHub to existing user
         result = await db.execute(select(User).where(User.id == user_id))
         user = result.scalar_one_or_none()
-        if user:
-            user.github_id = github_id
-            user.avatar_url = avatar_url
+        if not user:
+            raise HTTPException(status_code=400, detail="Account no longer exists")
+        existing_github_user = await db.scalar(
+            select(User).where(User.github_id == github_id)
+        )
+        if existing_github_user and existing_github_user.id != user.id:
+            raise HTTPException(
+                status_code=409, detail="GitHub account is already linked"
+            )
+        user.github_id = github_id
+        user.avatar_url = avatar_url
     else:
         # Check if user exists by GitHub ID
         result = await db.execute(select(User).where(User.github_id == github_id))
@@ -205,66 +220,98 @@ async def github_callback(
 
                 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
+                username = github_username or f"github-{github_id}"
+                new_org = Organization(name=f"{username}'s Workspace")
                 user = User(
                     id=generate_uuid(),
                     email=email,
                     hashed_password=pwd_context.hash(secrets.token_urlsafe(32)),
                     github_id=github_id,
                     avatar_url=avatar_url,
-                    role="User",
+                    organization=new_org,
+                    organization_role="owner",
                 )
+                db.add(new_org)
                 db.add(user)
 
-    # Store GitHub token — encrypted at rest
-    github_token = GitHubToken(
-        id=generate_uuid(),
-        user_id=user.id,
-        encrypted_access_token=encrypt_token(access_token),
-        github_username=github_username,
-        scopes=token_data.get("scope", ""),
+    # Store only an encrypted GitHub token, replacing an older account token.
+    github_token = await db.scalar(
+        select(GitHubToken)
+        .where(GitHubToken.user_id == user.id)
+        .order_by(GitHubToken.created_at.desc())
+        .limit(1)
     )
-    db.add(github_token)
+    if github_token:
+        github_token.encrypted_access_token = encrypt_token(access_token)
+        github_token.github_username = github_username
+        github_token.scopes = token_data.get("scope", "")
+    else:
+        db.add(
+            GitHubToken(
+                id=generate_uuid(),
+                user_id=user.id,
+                encrypted_access_token=encrypt_token(access_token),
+                github_username=github_username,
+                scopes=token_data.get("scope", ""),
+            )
+        )
     await db.commit()
 
     # Generate a short-lived, single-use authorization code.
     # The frontend exchanges this code for a JWT via the /exchange endpoint.
     # This avoids placing sensitive JWTs directly in the browser URL bar.
     auth_code = secrets.token_urlsafe(48)
-    jwt_token = create_access_token(data={"sub": user.email})
-    now = datetime.now(timezone.utc)
-    _add_code(
-        auth_code,
-        {
-            "jwt": jwt_token,
-            "expires_at": now + _AUTH_CODE_TTL,
-        },
+    await _store_one_time_value(
+        "oauth-code", auth_code, {"user_id": user.id}, _AUTH_CODE_TTL_SECONDS
     )
 
     logger.info(f"GitHub OAuth completed for user {user.id} ({github_username})")
 
-    frontend_url = (
-        settings.CORS_ORIGINS[0] if settings.CORS_ORIGINS else "http://localhost:5173"
-    )
+    frontend_url = settings.FRONTEND_URL.rstrip("/")
     return RedirectResponse(
         url=f"{frontend_url}/auth/callback?code={auth_code}&github=true"
     )
 
 
 @router.post("/exchange")
-async def exchange_code(code: str = Query(...)):
+async def exchange_code(
+    code: str = Query(...),
+    db: AsyncSession = Depends(get_db),
+):
     """Exchange a one-time authorization code for a JWT.
 
     This allows the OAuth callback to redirect with a short-lived code
     instead of placing the actual access token in the URL.
     """
-    _evict_expired(_auth_codes)
-    entry = _auth_codes.pop(code, None)
+    entry = await _consume_one_time_value("oauth-code", code)
     if not entry:
         raise HTTPException(
             status_code=400, detail="Invalid or expired authorization code"
         )
 
-    return {"access_token": entry["jwt"], "token_type": "bearer"}
+    user = await db.get(User, entry["user_id"])
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="Account is unavailable")
+
+    access_token = create_access_token(data={"sub": user.email})
+    refresh_token = create_refresh_token(data={"sub": user.email})
+    claims = get_refresh_token_claims(refresh_token)
+    if not claims or not claims.get("exp") or not claims.get("jti"):
+        raise HTTPException(status_code=500, detail="Failed to issue session")
+    db.add(
+        RefreshToken(
+            user_id=user.id,
+            token_hash=hash_refresh_token(refresh_token),
+            jti=str(claims["jti"]),
+            expires_at=datetime.fromtimestamp(claims["exp"], tz=timezone.utc),
+        )
+    )
+    await db.commit()
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+    }
 
 
 @router.get("/status")

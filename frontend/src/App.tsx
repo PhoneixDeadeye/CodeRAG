@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { lazy, Suspense, useCallback, useEffect } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { KeyboardShortcuts } from './components/KeyboardShortcuts';
 import { useKeyboardShortcutsModal } from './hooks/useKeyboardShortcutsModal';
@@ -14,13 +14,39 @@ import { AppProviders } from './components/layout/AppProviders';
 import { MainView } from './components/layout/MainView';
 import { useAppNavigation } from './hooks/useAppNavigation';
 import { useWorkspaceState } from './hooks/useWorkspaceState';
-import ThreeBackground from './components/ThreeBackground';
+// WebGL is decorative. Loading it separately keeps first paint and the chat
+// shell responsive on lower-powered devices.
+const ThreeBackground = lazy(() => import('./components/ThreeBackground'));
+
+function Background() {
+  return (
+    <Suspense fallback={null}>
+      <ThreeBackground />
+    </Suspense>
+  );
+}
 
 function AppContent() {
-  const { isLoading } = useAuth();
+  const { isLoading, completeGitHubLogin } = useAuth();
   const { addToast } = useToast();
   const { isOpen: showShortcuts, close: closeShortcuts } = useKeyboardShortcutsModal();
   const { showWelcome, closeWelcome } = useWelcomeModal();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (window.location.pathname !== '/auth/callback' || !code) return;
+
+    completeGitHubLogin(code)
+      .then(() => {
+        window.history.replaceState({}, '', '/');
+        addToast('GitHub account connected.', 'success');
+      })
+      .catch(() => {
+        window.history.replaceState({}, '', '/');
+        addToast('GitHub sign-in failed. Please try again.', 'error');
+      });
+  }, [addToast, completeGitHubLogin]);
 
   // Navigation State
   const {
@@ -154,7 +180,7 @@ function AppContent() {
   if (isLoading) {
     return (
         <div className="flex flex-col items-center justify-center min-h-screen bg-transparent text-primary font-mono gap-4 relative z-0">
-          <ThreeBackground />
+          <Background />
           <div className="relative z-10 flex flex-col items-center justify-center">
              <div className="relative w-24 h-24">
                 <div className="absolute inset-0 border-4 border-slate-500/20 rounded-full"></div>
@@ -185,7 +211,7 @@ function AppContent() {
 
   return (
       <div className="bg-transparent font-display h-screen flex overflow-hidden text-white selection:bg-indigo-500 selection:text-white relative z-0">
-        <ThreeBackground />
+        <Background />
       <Sidebar
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}

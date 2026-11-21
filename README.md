@@ -1,12 +1,12 @@
 # 🤖 CodeRAG: The Intelligent Repository Assistant
 
-> **Chat with your codebase.** CodeRAG is a semantic search engine that ingests your Git repositories, understands your code structure, and answers complex engineering questions using Google's Gemini 1.5 Flash.
+> **Chat with your codebase.** CodeRAG ingests Git repositories, understands code structure, and answers engineering questions with a hybrid RAG pipeline and configurable Gemini, OpenAI, or Anthropic models.
 
 ![CodeRAG Demo Placeholder](https://via.placeholder.com/800x400?text=CodeRAG+Dashboard+Preview)
 
 ## 🚀 Key Features
 
--   **🧠 Semantic Understanding**: Uses **Google Gemini Embeddings** to understand the *intent* of your code.
+-   **🧠 Semantic Understanding**: Uses provider-backed embeddings and hybrid retrieval to understand the *intent* of your code.
 -   **⚡ 1M+ Token Context**: Powered by **Gemini 2.0 Flash Lite**, capable of analyzing massive files and dependency chains.
 -   **🔄 Code Diff Analysis**: AI-powered explanation of code changes between git revisions.
 -   **📊 RAG Evaluation**: Built-in pipeline to measure faithfulness and relevance of answers.
@@ -60,18 +60,16 @@ graph LR
 -   A [Google AI Studio API Key](https://aistudio.google.com/app/apikey)
 
 ### 1. Configuration
-The `.env` file should already exist in the root directory. If not, copy from `.env.example`:
+Create a local environment file from the example:
 ```bash
 cp .env.example .env
 ```
 
 Edit `.env` and ensure your Google API Key is set:
 ```bash
-# Required
+# Required: generate a real 32+ character value
 GOOGLE_API_KEY=your_google_api_key_here
-
-# Optional (defaults shown)
-SECRET_KEY=supersecretkey_change_me_in_prod
+SECRET_KEY=generate_a_real_32_plus_character_secret
 CORS_ORIGINS=http://localhost:5173,http://localhost:3000
 CHAT_RATE_LIMIT=50
 INGEST_RATE_LIMIT=5
@@ -124,12 +122,11 @@ npm run dev
 For production deployment using Docker:
 
 ```bash
-# Using Docker Compose (recommended)
-docker-compose up -d
+# Configure .env first, then start the complete stack
+docker compose --env-file .env up --build -d
 
-# Or build and run manually
-docker build -t coderag .
-docker run -p 8000:8000 --env-file .env coderag
+# Check services (the frontend is at http://localhost:5173)
+docker compose --env-file .env ps
 ```
 
 See [DEPLOYMENT.md](./DEPLOYMENT.md) for complete production deployment guide.

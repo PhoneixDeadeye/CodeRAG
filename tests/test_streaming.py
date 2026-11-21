@@ -7,6 +7,7 @@ Tests SSE format, error handling, and event structure.
 
 import pytest
 import json
+from app.core.database import ChatSession, Repository
 
 
 @pytest.mark.asyncio
@@ -52,3 +53,30 @@ class TestStreamingSSE:
         assert any(t in ("error", "done") for t in event_types), (
             f"Expected error/done event, got types: {event_types}"
         )
+
+    async def test_guest_cannot_resume_another_guests_session(self, client, db_session):
+        """A guessed guest session ID must not reveal another guest's repo."""
+        repo = Repository(
+            id="guest-owned-repo",
+            user_id="guest-owner",
+            name="Private guest repo",
+            url="https://github.com/example/private",
+            status="ready",
+            vector_collection_name="guest-owned-repo",
+        )
+        session = ChatSession(
+            id="guest-owned-session",
+            repo_id=repo.id,
+            name="Guest chat",
+        )
+        db_session.add_all([repo, session])
+        await db_session.commit()
+
+        response = await client.post(
+            "/api/v1/chat/stream",
+            json={"query": "show private code", "session_id": session.id},
+            headers={"X-Guest-Session-ID": "different-guest"},
+        )
+
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Session not found."

@@ -4,6 +4,8 @@ from collections import defaultdict
 from typing import Dict, List
 from fastapi import HTTPException, status
 
+from app.core.config import settings
+
 
 class RateLimiter:
     def __init__(self):
@@ -110,3 +112,124 @@ def check_login_limit(ip_address: str) -> None:
             detail=f"Too many login attempts ({LOGIN_RATE_LIMIT} per minute). Please try again later.",
             headers={"X-RateLimit-Remaining": str(remaining)},
         )
+
+
+# Production enforcement uses Redis so limits are shared by all Uvicorn
+# workers and Celery-adjacent API instances. The in-memory functions above
+# remain useful for standalone development and focused unit tests.
+_redis_client = None
+_redis_retry_after = 0.0
+
+
+def _enforce_local_limit(
+    limiter: RateLimiter, identifier: str, limit: int, window_seconds: int, detail: str
+) -> None:
+    if not limiter.is_allowed(identifier, limit, window_seconds):
+        remaining = limiter.get_remaining(identifier, limit, window_seconds)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=detail,
+            headers={"X-RateLimit-Remaining": str(remaining)},
+        )
+
+
+async def _enforce_distributed_limit(
+    namespace: str,
+    identifier: str,
+    limit: int,
+    window_seconds: int,
+    fallback_limiter: RateLimiter,
+    detail: str,
+) -> None:
+    """Atomically enforce a fixed-window quota, shared through Redis."""
+    global _redis_client, _redis_retry_after
+
+    if not settings.DISTRIBUTED_RATE_LIMITING:
+        _enforce_local_limit(
+            fallback_limiter, identifier, limit, window_seconds, detail
+        )
+        return
+
+    # Avoid making every local-development request wait for a missing Redis
+    # server. Production fails closed below instead of using this fallback.
+    if settings.ENV != "production" and time.monotonic() < _redis_retry_after:
+        _enforce_local_limit(
+            fallback_limiter, identifier, limit, window_seconds, detail
+        )
+        return
+
+    try:
+        if _redis_client is None:
+            import redis.asyncio as redis
+
+            _redis_client = redis.from_url(
+                settings.REDIS_URL,
+                decode_responses=True,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+            )
+
+        window = int(time.time() // window_seconds)
+        key = f"coderag:rate-limit:{namespace}:{window}:{identifier}"
+        count = await _redis_client.incr(key)
+        if count == 1:
+            await _redis_client.expire(key, window_seconds)
+
+        remaining = max(0, limit - count)
+        if count > limit:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=detail,
+                headers={"X-RateLimit-Remaining": str(remaining)},
+            )
+        return
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # A public deployment already treats Redis as a readiness dependency.
+        # Failing closed avoids an outage becoming an unbounded cost/abuse path.
+        if settings.ENV == "production":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Rate limiting is temporarily unavailable. Please try again shortly.",
+            ) from exc
+
+        # Local development and test runs intentionally work without Redis.
+        _redis_client = None
+        _redis_retry_after = time.monotonic() + 30
+        _enforce_local_limit(
+            fallback_limiter, identifier, limit, window_seconds, detail
+        )
+
+
+async def enforce_chat_limit(tenant_id: str) -> None:
+    await _enforce_distributed_limit(
+        "chat",
+        tenant_id,
+        CHAT_RATE_LIMIT,
+        RATE_LIMIT_WINDOW,
+        chat_limiter,
+        f"Chat rate limit exceeded ({CHAT_RATE_LIMIT} requests/hour). Please try again later.",
+    )
+
+
+async def enforce_ingest_limit(tenant_id: str) -> None:
+    await _enforce_distributed_limit(
+        "ingest",
+        tenant_id,
+        INGEST_RATE_LIMIT,
+        RATE_LIMIT_WINDOW,
+        ingest_limiter,
+        f"Ingestion rate limit exceeded ({INGEST_RATE_LIMIT} repos/hour). Please try again later.",
+    )
+
+
+async def enforce_login_limit(ip_address: str) -> None:
+    await _enforce_distributed_limit(
+        "login",
+        ip_address,
+        LOGIN_RATE_LIMIT,
+        LOGIN_RATE_LIMIT_WINDOW,
+        login_limiter,
+        f"Too many login attempts ({LOGIN_RATE_LIMIT} per minute). Please try again later.",
+    )

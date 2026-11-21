@@ -79,6 +79,14 @@ async def test_login_success(client: TestClient):
 
 
 @pytest.mark.asyncio
+async def test_profile_uses_organization_role(client: TestClient):
+    """The settings API must match the field consumed by the frontend."""
+    response = await client.get("/api/v1/settings/profile")
+    assert response.status_code == 200
+    assert response.json()["organization_role"] == "member"
+
+
+@pytest.mark.asyncio
 async def test_login_wrong_password(client: TestClient):
     """Test login with wrong password fails."""
     # Register first
