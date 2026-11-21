@@ -248,34 +248,18 @@ async def chat(
         session = result.scalars().first()
         if not session:
             raise HTTPException(status_code=404, detail="Session not found")
+        repo = (
+            await resolve_chat_repo(db, user, None, session.repo_id)
+            if session.repo_id
+            else None
+        )
     else:
-        # Find or auto-select repo
-        repo_id = request.repo_id
-        if not repo_id:
-            active_repo = await resolve_chat_repo(db, user, None, None)
-            if not active_repo:
-                raise HTTPException(
-                    status_code=400,
-                    detail="No active repository found. Please ingest a repository first.",
-                )
-            repo_id = active_repo.id
-
-        session = ChatSession(
-            organization_id=user.organization_id,
-            user_id=user.id,
-            repo_id=repo_id,
-            name=f"Chat {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
-        )
-        db.add(session)
-        await db.commit()
-        await db.refresh(session)
-
-    result = await db.execute(
-        select(Repository).filter(
-            Repository.id == session.repo_id, Repository.user_id == user.id
-        )
-    )
-    repo = result.scalars().first()
+        repo = await resolve_chat_repo(db, user, None, request.repo_id)
+        if not repo and not request.repo_id:
+            raise HTTPException(
+                status_code=400,
+                detail="No active repository found. Please ingest a repository first.",
+            )
     if not repo:
         raise HTTPException(
             status_code=404, detail="Repository not found or access denied"
@@ -284,6 +268,16 @@ async def chat(
         raise HTTPException(
             status_code=400, detail=f"Repository not ready ({repo.status})."
         )
+
+    if session is None:
+        session = ChatSession(
+            organization_id=user.organization_id,
+            user_id=user.id,
+            repo_id=repo.id,
+            name=f"Chat {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+        )
+        db.add(session)
+        await db.flush()
 
     # Save user message + log usage
     user_msg = ChatMessage(session_id=session.id, role="user", content=request.query)
