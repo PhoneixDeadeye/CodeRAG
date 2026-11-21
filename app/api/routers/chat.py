@@ -1,6 +1,6 @@
 """Chat endpoints — regular and multi-repo queries."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel, field_validator
@@ -135,6 +135,7 @@ async def query_multiple_repos(repos: List[Repository], query: str) -> dict:
 @router.post("/chat", response_model=ChatResponse)
 async def chat(
     request: ChatRequest,
+    connection: Request,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
     guest_session_id: Optional[str] = Depends(get_guest_session_id),
@@ -146,6 +147,7 @@ async def chat(
     if user:
         await enforce_chat_limit(user.organization_id or user.id)
     elif guest_session_id:
+        await enforce_chat_limit(f"guest-ip:{connection.client.host}")
         await enforce_chat_limit(f"guest:{guest_session_id}")
     else:
         logger.info("Anonymous chat request without guest session ID")

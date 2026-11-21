@@ -8,6 +8,8 @@ Phase 1 examines the working tree based on `820280f`, including the contributor'
 
 ## Release blockers
 
+**Additional High finding, 2026-11-21.** On a fresh Alembic-migrated PostgreSQL database, creating a repository failed with asyncpg DataError, “can't subtract offset-naive and offset-aware datetimes”. Existing timestamp columns store UTC without a time zone. Python defaults and explicit writes supply aware datetimes. SQLite accepted the same insert. This prevents ordinary ingestion and also affects account/session writes using these types. Normalize bound values to UTC for these existing columns and verify account and repository writes on PostgreSQL.
+
 | ID / severity | Evidence | Consequence | Fix and acceptance |
 |---|---|---|---|
 | 01 Critical | `app/api/routers/diff.py:265`, `app/api/routers/diff.py:307` | Compare and file history fetch by repository ID alone. Optional authentication never scopes either lookup. Private code and contributor history can leave the owner's account. | Require a verified owner principal in the shared repository resolver before opening Git. Exercise both routes for owner, other account, guest and anonymous callers. |

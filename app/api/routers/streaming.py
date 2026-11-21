@@ -1,10 +1,10 @@
 """SSE streaming chat endpoint."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional
 from datetime import datetime, timezone
 import logging
@@ -29,7 +29,7 @@ logger = logging.getLogger("CodeRAG")
 
 
 class StreamingChatRequest(BaseModel):
-    query: str
+    query: str = Field(min_length=1, max_length=5000)
     repo_id: Optional[str] = None
     session_id: Optional[str] = None
 
@@ -37,6 +37,7 @@ class StreamingChatRequest(BaseModel):
 @router.post("/chat/stream")
 async def chat_stream(
     request: StreamingChatRequest,
+    connection: Request,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
     guest_session_id: Optional[str] = Depends(get_guest_session_id),
@@ -46,6 +47,7 @@ async def chat_stream(
     if user:
         await enforce_chat_limit(user.organization_id or user.id)
     elif guest_session_id:
+        await enforce_chat_limit(f"guest-ip:{connection.client.host}")
         await enforce_chat_limit(f"guest:{guest_session_id}")
 
     # Resolve session & repo
@@ -62,7 +64,9 @@ async def chat_stream(
         elif guest_session_id:
             # Guest sessions have no user_id, so their repository owner is
             # the authoritative tenant boundary.
-            query_filter.append(Repository.user_id == guest_session_id)
+            query_filter.extend(
+                (ChatSession.user_id.is_(None), Repository.guest_id == guest_session_id)
+            )
         else:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -75,7 +79,9 @@ async def chat_stream(
             result = await db.execute(
                 select(Repository).filter(
                     Repository.id == session.repo_id,
-                    Repository.user_id == (user.id if user else guest_session_id),
+                    Repository.user_id == user.id
+                    if user
+                    else Repository.guest_id == guest_session_id,
                 )
             )
             repo = result.scalars().first()

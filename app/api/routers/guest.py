@@ -5,7 +5,10 @@ This module handles guest session data, including merging guest sessions
 into authenticated user accounts when a user logs in.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from app.api.rate_limiter import enforce_login_limit
+from app.services import guest_identity
+from app.core.database import GuestIdentity
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db, User, Repository, ChatSession, ChatMessage
 from app.services.auth import get_current_user
@@ -45,6 +48,25 @@ class GuestMergeResponse(BaseModel):
 
 
 # -- Endpoints --
+@router.post("/sessions", status_code=201)
+async def start_guest(
+    request: Request, response: Response, db: AsyncSession = Depends(get_db)
+):
+    await enforce_login_limit(f"guest-issue:{request.client.host}")
+    response.headers["Cache-Control"] = "no-store"
+    return await guest_identity.issue(db)
+
+
+@router.post("/rotate")
+async def rotate_guest(
+    response: Response,
+    guest: GuestIdentity | None = Depends(guest_identity.credential),
+    db: AsyncSession = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return await guest_identity.rotate(db, guest)
+
+
 @router.post("/merge", response_model=GuestMergeResponse)
 async def merge_guest_session(
     request: GuestMergeRequest,
@@ -82,8 +104,7 @@ async def merge_guest_session(
 
     try:
         db.add(new_session)
-        await db.commit()
-        await db.refresh(new_session)
+        await db.flush()
 
         # Import messages
         messages_imported = 0
@@ -102,10 +123,7 @@ async def merge_guest_session(
 
         await db.commit()
 
-        logger.info(
-            f"Merged guest session {request.guest_session_id} into user {user.email} "
-            f"with {messages_imported} messages"
-        )
+        logger.info("Imported %d client-provided messages", messages_imported)
 
         return GuestMergeResponse(
             status="success",

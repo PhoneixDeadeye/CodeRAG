@@ -17,51 +17,18 @@ async def resolve_chat_repo(
     session that created it. There is deliberately no public/demo fallback:
     repositories can contain private source code and secrets.
     """
-    # 1. Explicit Repo ID
-    if repo_id:
-        if user:
-            # User must own the repo
-            result = await db.execute(
-                select(Repository).filter(
-                    Repository.id == repo_id, Repository.user_id == user.id
-                )
-            )
-            repo = result.scalars().first()
-            if repo:
-                return repo
-
-        elif guest_session_id:
-            result = await db.execute(
-                select(Repository).filter(
-                    Repository.id == repo_id, Repository.user_id == guest_session_id
-                )
-            )
-            repo = result.scalars().first()
-            if repo:
-                return repo
-
-    # 2. Auto-select User's Latest Repo
     if user:
-        result = await db.execute(
-            select(Repository)
-            .filter(Repository.user_id == user.id, Repository.status == "ready")
-            .order_by(Repository.updated_at.desc())
-        )
-        repo = result.scalars().first()
-        if repo:
-            return repo
+        owner = Repository.user_id == user.id
+    elif guest_session_id:
+        owner = Repository.guest_id == guest_session_id
+    else:
+        return None
 
-    # 3. Auto-select Guest's Latest Repo
-    if guest_session_id:
-        result = await db.execute(
-            select(Repository)
-            .filter(
-                Repository.user_id == guest_session_id, Repository.status == "ready"
-            )
-            .order_by(Repository.updated_at.desc())
+    query = select(Repository).where(owner)
+    if repo_id:
+        query = query.where(Repository.id == repo_id)
+    else:
+        query = query.where(Repository.status == "ready").order_by(
+            Repository.updated_at.desc()
         )
-        repo = result.scalars().first()
-        if repo:
-            return repo
-
-    return None
+    return await db.scalar(query.limit(1))

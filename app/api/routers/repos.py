@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import Repository, User, get_db
 from app.tasks.ingest_task import ingest_repository_task
@@ -145,13 +145,13 @@ async def list_repos(
     else:
         if guest_id:
             result = await db.execute(
-                select(Repository).where(Repository.user_id == guest_id)
+                select(Repository).where(Repository.guest_id == guest_id)
             )
             repos = result.scalars().all()
 
             result_active = await db.execute(
                 select(Repository)
-                .where(Repository.user_id == guest_id)
+                .where(Repository.guest_id == guest_id)
                 .order_by(desc(Repository.updated_at))
             )
             active_repo = result_active.scalars().first()
@@ -187,6 +187,7 @@ async def list_repos(
 @router.post("/ingest")
 async def ingest_repo(
     request: IngestRequest,
+    connection: Request,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
     guest_id: Optional[str] = Depends(get_guest_session_id),
@@ -196,9 +197,11 @@ async def ingest_repo(
 
     owner_id = user.id if user else guest_id
     if not owner_id:
-        owner_id = f"guest_{uuid.uuid4().hex[:12]}"
+        raise HTTPException(status_code=401, detail="Start a guest session or sign in.")
 
-    tenant_id = user.organization_id if user else owner_id
+    if not user:
+        await enforce_ingest_limit(f"guest-ip:{connection.client.host}")
+    tenant_id = (user.organization_id or user.id) if user else f"guest:{owner_id}"
     await enforce_ingest_limit(tenant_id)
 
     existing_repo = None
@@ -223,17 +226,16 @@ async def ingest_repo(
 
     if user:
         local_path = get_user_repo_path(user.id, repo_id)
-        repo_user_id = user.id
     else:
         local_path = get_guest_repo_path(owner_id, repo_id)
-        repo_user_id = owner_id
 
     vector_collection_name = repo_id
 
     new_repo = Repository(
         id=repo_id,
         organization_id=user.organization_id if user else None,
-        user_id=repo_user_id,
+        user_id=user.id if user else None,
+        guest_id=None if user else owner_id,
         name=repo_name,
         url=str(request.repo_url),
         local_path=local_path,

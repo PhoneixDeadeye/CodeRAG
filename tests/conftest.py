@@ -1,6 +1,7 @@
 import pytest
 import pytest_asyncio
 import asyncio
+import os
 from typing import Generator, AsyncGenerator
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
@@ -37,6 +38,28 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     """
     Creates a fresh in-memory SQLite database for each test function.
     """
+    pg_url = os.getenv("CODERAG_TEST_POSTGRES_URL")
+    if pg_url:
+        if not pg_url.startswith("postgresql+asyncpg://"):
+            raise ValueError(
+                "CODERAG_TEST_POSTGRES_URL requires a disposable PostgreSQL database"
+            )
+        engine = create_async_engine(pg_url)
+        try:
+            async with engine.connect() as conn:
+                transaction = await conn.begin()
+                try:
+                    async with AsyncSession(
+                        bind=conn,
+                        join_transaction_mode="create_savepoint",
+                        expire_on_commit=False,
+                    ) as session:
+                        yield session
+                finally:
+                    await transaction.rollback()
+        finally:
+            await engine.dispose()
+        return
     # Use generic SQLite with aiosqlite driver
     # StaticPool is important for in-memory SQLite with async to keep connection open
     engine = create_async_engine(

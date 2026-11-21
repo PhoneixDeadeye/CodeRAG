@@ -199,7 +199,7 @@ async def get_repo_for_user_or_guest(
     if not guest_session_id:
         return None
 
-    stmt = select(Repository).where(Repository.user_id == guest_session_id)
+    stmt = select(Repository).where(Repository.guest_id == guest_session_id)
     if repo_id:
         stmt = stmt.where(Repository.id == repo_id)
     else:
