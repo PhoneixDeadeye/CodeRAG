@@ -23,6 +23,19 @@ jobs:
     name: Backend quality gate
     runs-on: ubuntu-latest
     services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: coderag_test
+          POSTGRES_PASSWORD: disposable_ci
+          POSTGRES_DB: tests
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U coderag_test -d tests"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      qdrant:
+        image: qdrant/qdrant:v1.20.1
+        ports: ["6333:6333"]
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
@@ -44,7 +57,20 @@ jobs:
           ruff check app tests --output-format=github
           ruff format --check app tests
       - name: Run tests
+        env:
+          GOOGLE_API_KEY: disposable-offline-unit-fixture
+          HF_HUB_OFFLINE: "1"
         run: python -m pytest -q --tb=short
+      - name: Verify tenant isolation on PostgreSQL and Qdrant
+        env:
+          SQL_ALCHEMY_DATABASE_URL: postgresql+asyncpg://coderag_test:disposable_ci@localhost:5432/tests
+          CODERAG_TEST_POSTGRES_URL: postgresql+asyncpg://coderag_test:disposable_ci@localhost:5432/tests
+          CODERAG_TEST_QDRANT_URL: http://localhost:6333
+          HF_HUB_OFFLINE: "1"
+        run: |
+          python -m alembic upgrade head
+          python -m scripts.check_guest_migration
+          python -m pytest -q tests/test_guest_identity.py tests/test_guest_retention.py tests/test_tenant_boundaries.py tests/test_token_purpose.py tests/integration/test_rag_flow.py::test_guest_retrieval_returns_only_its_own_chunks
 
   frontend:
     name: Frontend quality gate

@@ -338,10 +338,10 @@ def _clone_chain_with_fresh_memory(
     fresh_memory = ConversationBufferWindowMemory(
         k=10, memory_key="chat_history", return_messages=True, output_key="answer"
     )
-    # ConversationalRetrievalChain stores memory as an attribute; swap it.
-    chain_copy = chain.copy()
-    chain_copy.memory = fresh_memory
-    return chain_copy
+    # Pydantic v1 copy() drops fields excluded from serialization, including
+    # callbacks used by ainvoke. Reuse the validated runtime components while
+    # constructing a separate field dictionary and memory for this request.
+    return type(chain).construct(**{**vars(chain), "memory": fresh_memory})
 
 
 def clear_qa_chain_cache(collection_name: Optional[str] = None) -> None:

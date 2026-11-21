@@ -95,6 +95,16 @@ async def test_repository_and_conversation_boundaries(client, db_session, tmp_pa
                     == before
                 )
                 expected = 404 if i < 2 else 401
+                history = await client.get(
+                    f"/api/v1/diff/file-history/{rid}",
+                    params={"file_path": "sample.py"},
+                    headers=header,
+                )
+                assert history.status_code == expected
+                symbols = await client.get(
+                    "/api/v1/symbols", params={"repo_id": rid}, headers=header
+                )
+                assert symbols.json() == {"files": [], "symbols": []}
                 for path in (
                     f"sessions/{sid}",
                     f"sessions/{sid}/export",
@@ -116,3 +126,46 @@ async def test_repository_and_conversation_boundaries(client, db_session, tmp_pa
                     await client.delete(f"/api/v1/repos/{rid}", headers=header)
                 ).status_code == expected
     chain.assert_not_called()
+
+
+async def test_usage_only_counts_current_organization(client, db_session):
+    from datetime import datetime, timezone, timedelta
+    from app.core.database import Organization, UsageLog
+
+    app.dependency_overrides.pop(get_current_user)
+    for count in (1, 2):
+        org = Organization(name=f"Org {count}")
+        db_session.add(org)
+        await db_session.flush()
+        user = User(
+            email=f"admin-{count}@example.test",
+            hashed_password="unused",
+            organization_id=org.id,
+            organization_role="admin",
+        )
+        db_session.add(user)
+        await db_session.flush()
+        for _ in range(count):
+            db_session.add(
+                UsageLog(
+                    user_id=user.id,
+                    organization_id=org.id,
+                    event_type="chat",
+                    created_at=datetime.now(timezone.utc) - timedelta(days=1),
+                )
+            )
+    await db_session.commit()
+    for expected in (1, 2):
+        token = create_access_token({"sub": f"admin-{expected}@example.test"})
+        response = await client.get(
+            "/api/v1/admin/analytics/usage",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 200
+        assert sum(row["queries"] for row in response.json()) == expected
+    guest = (await client.post("/api/v1/guest/sessions")).json()["token"]
+    assert (
+        await client.get(
+            "/api/v1/admin/analytics/usage", headers={"X-Guest-Session-ID": guest}
+        )
+    ).status_code == 401

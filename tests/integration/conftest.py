@@ -4,7 +4,6 @@ import asyncio
 from typing import AsyncGenerator
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
-from sqlalchemy.orm import sessionmaker
 from unittest.mock import MagicMock, AsyncMock, patch
 
 from app.api.main import app
@@ -40,10 +39,8 @@ async def db_engine():
 
 
 @pytest_asyncio.fixture
-async def db(db_engine) -> AsyncGenerator[AsyncSession, None]:
-    async_session = sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
-    async with async_session() as session:
-        yield session
+async def db(db_session) -> AsyncGenerator[AsyncSession, None]:
+    yield db_session
 
 
 @pytest_asyncio.fixture

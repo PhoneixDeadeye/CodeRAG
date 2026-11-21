@@ -8,6 +8,8 @@ Phase 1 examines the working tree based on `820280f`, including the contributor'
 
 ## Release blockers
 
+**Additional High finding, 21 November 2026.** The two-tenant PostgreSQL/Qdrant retrieval contract returned HTTP 503 for an authorized guest with a populated collection. The request-scoped copy of ConversationalRetrievalChain omitted its callbacks field. Earlier retrieval tests invoked the uncached chain directly. Exercise the real HTTP/cache path with deterministic models and a Qdrant service after each dependency upgrade.
+
 **Additional High finding, 2026-11-21.** On a fresh Alembic-migrated PostgreSQL database, creating a repository failed with asyncpg DataError, “can't subtract offset-naive and offset-aware datetimes”. Existing timestamp columns store UTC without a time zone. Python defaults and explicit writes supply aware datetimes. SQLite accepted the same insert. This prevents ordinary ingestion and also affects account/session writes using these types. Normalize bound values to UTC for these existing columns and verify account and repository writes on PostgreSQL.
 
 | ID / severity | Evidence | Consequence | Fix and acceptance |
