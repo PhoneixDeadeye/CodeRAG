@@ -1,0 +1,11 @@
+# 0003. Select models through configuration and preserve index compatibility
+
+The Gemini lifecycle and model catalog were checked on 21 November 2026. Google lists 1 June 2026 as the shutdown date for Gemini 2.0 Flash-Lite. The catalog lists `gemini-3.5-flash-lite` for text generation. It is the default CHAT_MODEL and JUDGE_MODEL. The judge has not been calibrated or run on the evaluation corpus. [Google model lifecycle](https://ai.google.dev/gemini-api/docs/deprecations) · [Google model catalog](https://ai.google.dev/gemini-api/docs/models)
+
+The default EMBEDDING_MODEL remains `gemini-embedding-001`. Google documents it for text-only workloads and lists 14 May 2028 as its earliest shutdown date. Retaining it avoids changing the embedding space of code-search indexes solely to update the generation model. [Google embeddings](https://ai.google.dev/gemini-api/docs/embeddings) · [Embedding lifecycle](https://ai.google.dev/gemini-api/docs/deprecations#embedding-models)
+
+The synchronous and streaming chat handlers use the same model factories. Selecting OpenAI, Anthropic or Ollama requires an explicit CHAT_MODEL available to the deployment. Those providers use Gemini embeddings. Selecting fake uses deterministic chat and embeddings locally. Production-mode smoke tests must also set ALLOW_FAKE_PROVIDER=true. The health check reads provider model metadata without generating text. The result is cached for five minutes on success and fifteen seconds on failure.
+
+Qdrant collection metadata records the embedding identifier and the measured dimension at indexing time. A missing identifier, changed model or inconsistent dimension requires a new index. Re-ingest a URL repository with force_reindex=true, or upload the original ZIP again. Wait for the new repository ID to reach ready, run a cited query against that ID, then select it in the UI. Keep the previous repository until verification and the retention decision are complete. Existing conversations remain linked to their original repository.
+
+The live-project metadata check returned HTTP 400 with API_KEY_INVALID. Generated answer quality, first-token latency and total model latency still require an authorized working credential.

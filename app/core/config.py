@@ -2,12 +2,21 @@ import os
 from urllib.parse import urlparse
 
 import json
+import re
 from typing import Annotated
 from pydantic_settings import BaseSettings, SettingsConfigDict, NoDecode
 
 from pydantic import field_validator, model_validator
 
 from typing import List, Dict, Optional
+
+DEFAULT_CHAT_MODELS = {
+    "gemini": "gemini-3.5-flash-lite",
+    "openai": None,
+    "anthropic": None,
+    "ollama": None,
+    "fake": "deterministic-chat-v1",
+}
 
 
 class Settings(BaseSettings):
@@ -76,15 +85,21 @@ class Settings(BaseSettings):
     @classmethod
     def validate_default_llm_provider(cls, value: str) -> str:
         provider = value.strip().lower()
-        if provider not in {"gemini", "openai", "anthropic"}:
+        if provider not in DEFAULT_CHAT_MODELS:
             raise ValueError(
-                "DEFAULT_LLM_PROVIDER must be gemini, openai, or anthropic"
+                "DEFAULT_LLM_PROVIDER must be gemini, openai, anthropic, ollama, or fake"
             )
         return provider
 
     @model_validator(mode="after")
     def validate_production_settings(self):
         """Reject settings that make a public deployment unsafe or unusable."""
+        if self.CHAT_MODEL is None:
+            self.CHAT_MODEL = DEFAULT_CHAT_MODELS[self.DEFAULT_LLM_PROVIDER]
+        if self.CHAT_MODEL is None:
+            raise ValueError(
+                "Set CHAT_MODEL to a model available on the selected provider"
+            )
         if self.ENV != "production":
             return self
 
@@ -127,7 +142,11 @@ class Settings(BaseSettings):
             raise ValueError(
                 "SECRET_KEY must be a generated, non-placeholder value in production"
             )
-        if is_placeholder(self.GOOGLE_API_KEY):
+        if self.DEFAULT_LLM_PROVIDER == "fake" and not self.ALLOW_FAKE_PROVIDER:
+            raise ValueError(
+                "Synthetic production smoke tests require ALLOW_FAKE_PROVIDER=true"
+            )
+        if self.DEFAULT_LLM_PROVIDER != "fake" and is_placeholder(self.GOOGLE_API_KEY):
             raise ValueError(
                 "GOOGLE_API_KEY is required for Gemini embeddings in production"
             )
@@ -137,7 +156,9 @@ class Settings(BaseSettings):
             "openai": self.OPENAI_API_KEY,
             "anthropic": self.ANTHROPIC_API_KEY,
         }
-        if is_placeholder(provider_keys[self.DEFAULT_LLM_PROVIDER]):
+        if self.DEFAULT_LLM_PROVIDER in provider_keys and is_placeholder(
+            provider_keys[self.DEFAULT_LLM_PROVIDER]
+        ):
             raise ValueError(
                 f"{self.DEFAULT_LLM_PROVIDER.upper()} API key is required for the default LLM provider in production"
             )
@@ -167,7 +188,37 @@ class Settings(BaseSettings):
     MAX_DEP_FILE_SIZE: int = 2 * 1024 * 1024  # 2MB
     DISTRIBUTED_RATE_LIMITING: bool = True
 
-    # LLM Configuration (Gemini 2.0)
+    # Model configuration
+    CHAT_MODEL: str | None = None
+    OPENAI_CHAT_MODEL: str = "gpt-4o-mini"
+    OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
+    ANTHROPIC_CHAT_MODEL: str | None = None
+    EMBEDDING_MODEL: str = "gemini-embedding-001"
+    JUDGE_MODEL: str = "gemini-3.5-flash-lite"
+    RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    ENABLE_RERANKER: bool = True
+    ALLOW_FAKE_PROVIDER: bool = False
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+
+    @field_validator(
+        "CHAT_MODEL",
+        "EMBEDDING_MODEL",
+        "JUDGE_MODEL",
+        "RERANKER_MODEL",
+        "OPENAI_CHAT_MODEL",
+        "OPENAI_EMBEDDING_MODEL",
+        "ANTHROPIC_CHAT_MODEL",
+    )
+    @classmethod
+    def validate_model_identifier(cls, name, info):
+        if info.field_name == "CHAT_MODEL" and name == "":
+            return None
+        if name is not None and not re.fullmatch(r"[\w][\w./:-]{0,159}", name):
+            raise ValueError(
+                "Supply a nonempty provider model identifier without spaces"
+            )
+        return name
+
     GOOGLE_API_KEY: Optional[str] = None
 
     # Multi-LLM Providers

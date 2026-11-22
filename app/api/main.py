@@ -158,6 +158,12 @@ async def readiness_check():
         checks["qdrant"] = f"error:{type(exc).__name__}"
 
     is_ready = all(value == "ok" for value in checks.values())
+    if settings.ENV == "production":
+        from app.services.llm_config import check_ai_service_health
+
+        model = await check_ai_service_health()
+        checks["models"] = model["status"]
+        is_ready = is_ready and model["status"] == "healthy"
     body = {
         "status": "ready" if is_ready else "degraded",
         "checks": checks,

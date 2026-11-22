@@ -19,6 +19,7 @@ from app.core.database import (
     AsyncSessionLocal,
 )
 from app.services.auth import get_optional_user, get_guest_session_id
+from app.api.errors import ai_service_error_message
 from app.api.rate_limiter import enforce_chat_limit
 from app.core.utils import generate_github_link
 import app.services.rag_engine as rag_engine
@@ -196,7 +197,7 @@ async def chat_stream(
 
         except Exception as e:
             logger.exception("Streaming chat error")
-            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': ai_service_error_message(e)})}\n\n"
 
     return StreamingResponse(
         event_generator(),

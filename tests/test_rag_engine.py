@@ -7,7 +7,7 @@ import app.services.rag_engine as rag_engine
 
 @pytest.fixture
 def mock_embeddings():
-    with patch("app.services.rag_engine.GoogleGenerativeAIEmbeddings") as mock:
+    with patch("app.services.llm_config.GoogleGenerativeAIEmbeddings") as mock:
         mock_instance = MagicMock()
         mock_instance.embed_documents.return_value = [[0.1] * 768]
         mock_instance.embed_query.return_value = [0.1] * 768
@@ -21,6 +21,12 @@ def mock_qdrant_client():
         mock_instance = MagicMock()
         # Mock collection check to return True so we don't try to create it and fail logic
         mock_instance.collection_exists.return_value = True
+        config = mock_instance.get_collection.return_value.config
+        config.params.vectors.size = 768
+        config.metadata = {
+            "embedding_model": rag_engine.llm_config.embedding_id(),
+            "embedding_dimension": 768,
+        }
         mock.return_value = mock_instance
         yield mock_instance
 
@@ -90,7 +96,7 @@ def test_get_qa_chain_success(mock_embeddings, mock_qdrant_client, mock_qdrant_s
         with patch(
             "app.services.rag_engine.get_embeddings", return_value=mock_embeddings
         ):
-            with patch("app.services.rag_engine.GoogleGenerativeAI"):
+            with patch("app.services.llm_config.GoogleGenerativeAI"):
                 with patch(
                     "app.services.rag_engine.ConversationalRetrievalChain"
                 ) as mock_crc:

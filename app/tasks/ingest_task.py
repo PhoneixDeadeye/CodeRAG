@@ -146,22 +146,6 @@ async def _index_repository(repo_id, url, local_path, force_reindex, task, is_gu
         texts = load_and_index_repo(
             url, local_path, cache_path, force_reindex, guest=is_guest
         )
-        if texts is None:
-            async with AsyncSessionLocal() as session:
-                await session.execute(
-                    update(Repository)
-                    .where(Repository.id == repo_id)
-                    .values(status="ready", updated_at=datetime.now(timezone.utc))
-                )
-                await session.commit()
-            return {
-                "repo_id": repo_id,
-                "status": "ready",
-                "chunks": 0,
-                "collection": repo_id,
-                "cached": True,
-            }
-
         if not texts:
             raise ValueError("No code chunks extracted from repository")
 
@@ -175,7 +159,8 @@ async def _index_repository(repo_id, url, local_path, force_reindex, task, is_gu
             },
         )
 
-        create_vector_db(texts, repo_id)
+        if create_vector_db(texts, repo_id) != len(texts):
+            raise ValueError("Dense indexing was incomplete.")
 
         with open(stats_path, "w", encoding="utf-8") as stats_file:
             json.dump({"chunk_count": len(texts)}, stats_file)

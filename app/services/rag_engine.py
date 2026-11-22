@@ -2,15 +2,12 @@ import os
 import time
 import logging
 import json
-from tenacity import (
-    retry,
-    stop_after_attempt,
-    wait_exponential,
-    retry_if_exception_type,
-)
-import traceback
+import tempfile
+from uuid import NAMESPACE_URL, uuid5
+import asyncio
+import httpx
 from typing import List, Optional, Any, Dict
-from langchain_google_genai import GoogleGenerativeAI, GoogleGenerativeAIEmbeddings
+from app.services import llm_config
 from langchain_qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
@@ -53,99 +50,26 @@ EMBEDDING_BATCH_SIZE = 10
 EMBEDDING_BATCH_DELAY = 1.0
 
 
-def _extract_api_key(key: Any) -> str:
-    """Robustly extract API key from SecretStr (v1/v2) or string."""
-    if isinstance(key, str):
-        return key
-
-    # Try standard get_secret_value (pydantic v1/v2)
-    if hasattr(key, "get_secret_value") and callable(key.get_secret_value):
-        try:
-            return str(key.get_secret_value())
-        except Exception as e:
-            logger.debug(f"get_secret_value failed: {e}")
-
-    # Try private attribute (pydantic internal)
-    if hasattr(key, "_secret_value"):
-        return str(key._secret_value)
-
-    # Convert to string as last resort (might be masked)
-    logger.warning(
-        "Could not extract API key via standard methods. Using str() fallback."
-    )
-    return str(key)
-
-
 def get_llm() -> Any:
-    """Get the LLM instance (singleton pattern)."""
     global _llm_instance
-
-    if _llm_instance is not None:
-        return _llm_instance
-
-    if not settings.GOOGLE_API_KEY:
-        logger.warning("[WARNING] No Google API Key available. Returning None for LLM.")
-        return None
-
-    api_key = _extract_api_key(settings.GOOGLE_API_KEY)
-
-    logger.info("[INIT] Initializing Gemini 2.0 Flash Lite LLM client")
-    try:
-        _llm_instance = GoogleGenerativeAI(
-            model="gemini-2.0-flash-lite", temperature=0.2, google_api_key=api_key
-        )
-        return _llm_instance
-    except Exception as e:
-        logger.error(f"[FAILED] Failed to initialize LLM: {e}")
-        return None
-
-
-class SafeGoogleEmbeddings(GoogleGenerativeAIEmbeddings):
-    """Wrapper to ensure embeddings are returned as standard Python lists, not Protobuf repeated fields."""
-
-    def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        results = super().embed_documents(texts)
-        return [list(res) for res in results]
-
-    def embed_query(self, text: str) -> List[float]:
-        result = super().embed_query(text)
-        return list(result)
+    if _llm_instance is None:
+        _llm_instance = llm_config.get_llm_client()
+    return _llm_instance
 
 
 def get_embeddings() -> Any:
-    """Get the embeddings instance (singleton pattern)."""
     global _embeddings_instance
-
-    if _embeddings_instance is not None:
-        return _embeddings_instance
-
-    if not settings.GOOGLE_API_KEY:
-        logger.warning(
-            "[WARNING] No Google API Key available. Returning None for Embeddings."
-        )
-        return None
-
-    api_key = _extract_api_key(settings.GOOGLE_API_KEY)
-
-    # WORKAROUND: Set env var to bypass potential Pydantic SecretStr issues in library
-    os.environ["GOOGLE_API_KEY"] = api_key
-
-    logger.info("[INIT] Initializing Google embeddings (models/gemini-embedding-001)")
-    try:
-        _embeddings_instance = SafeGoogleEmbeddings(
-            model="models/gemini-embedding-001",
-            # google_api_key arg removed to force env var usage
-        )
-        return _embeddings_instance
-    except Exception as e:
-        logger.error(f"[FAILED] Failed to initialize Embeddings: {e}")
-        return None
+    if _embeddings_instance is None:
+        _embeddings_instance = llm_config.get_embedding_client()
+    return _embeddings_instance
 
 
 def get_cross_encoder() -> Any:
     """Get the CrossEncoder instance (singleton pattern)."""
     global _cross_encoder_instance
 
+    if not settings.ENABLE_RERANKER or settings.DEFAULT_LLM_PROVIDER == "fake":
+        return None
     if _cross_encoder_instance is not None:
         return _cross_encoder_instance
 
@@ -153,7 +77,7 @@ def get_cross_encoder() -> Any:
     try:
         # This will download the model on first run (~80MB)
         _cross_encoder_instance = HuggingFaceCrossEncoder(
-            model_name="cross-encoder/ms-marco-MiniLM-L-6-v2"
+            model_name=settings.RERANKER_MODEL
         )
         return _cross_encoder_instance
     except Exception as e:
@@ -172,78 +96,62 @@ def get_qdrant_client():
     return _qdrant_client_instance
 
 
-def create_vector_db(texts: List[Document], collection_name: str) -> None:
-    """
-    Takes text chunks and stores them in Qdrant collection AND BM25 index.
-    """
-    if not texts:
-        logger.warning("[WARNING] No texts to process.")
-        return None
+def _check_embedding_contract(info, dimension=None):
+    metadata = info.config.metadata or {}
+    size = info.config.params.vectors.size
+    if (
+        metadata.get("embedding_model") != llm_config.embedding_id()
+        or metadata.get("embedding_dimension") != size
+        or (dimension is not None and size != dimension)
+    ):
+        raise ValueError(
+            "Embedding model or dimension differs from the stored index. Please re-index the repository."
+        )
 
-    # 1. Update/Create BM25 Index (Sparse)
+
+def _write_sparse_index(texts, collection_name):
+    target = os.path.join(settings.DATA_DIR, f"bm25_{collection_name}.json")
+    documents = [
+        {"page_content": doc.page_content, "metadata": doc.metadata} for doc in texts
+    ]
+    tmp_path = None
     try:
-        logger.info(f"[BM25] Building BM25 index for {len(texts)} chunks...")
-        BM25Retriever.from_documents(texts)
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=settings.DATA_DIR, delete=False
+        ) as f:
+            tmp_path = f.name
+            json.dump(documents, f, ensure_ascii=False, default=str)
+        os.replace(tmp_path, target)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.unlink(tmp_path)
 
-        # Save to disk as JSON (safe serialization — no pickle RCE risk)
-        bm25_path = os.path.join(settings.DATA_DIR, f"bm25_{collection_name}.json")
-        bm25_data = [
-            {"page_content": doc.page_content, "metadata": doc.metadata}
-            for doc in texts
-        ]
-        with open(bm25_path, "w", encoding="utf-8") as f:
-            json.dump(bm25_data, f, ensure_ascii=False, default=str)
-        logger.info(f"[BM25] Saved BM25 index to {bm25_path}")
-    except Exception as e:
-        logger.error(f"[FAILED] Failed to build/save BM25 index: {e}")
-        # Continue to Vector DB even if BM25 fails, for resilience
 
-    # 2. Update/Create Vector DB (Dense)
-    logger.info(f"[EMBEDDING] Generating embeddings for {len(texts)} chunks...")
+def create_vector_db(texts: List[Document], collection_name: str) -> int:
+    """Return the number of documents indexed by the dense retriever."""
+    if not texts:
+        return 0
     embeddings = get_embeddings()
     if not embeddings:
-        logger.warning("[WARNING] Embeddings not available. Skipping Qdrant update.")
-        return None
+        _write_sparse_index(texts, collection_name)
+        return 0
 
     client = get_qdrant_client()
-
-    # Ensure collection exists with correct dimensions
-    try:
-        # Detect actual embedding dimension from the model
-        sample_embedding = embeddings.embed_query("dimension test")
-        embedding_dim = len(sample_embedding)
-    except Exception as e:
-        logger.warning(f"Could not detect embedding dimension, defaulting to 768: {e}")
-        embedding_dim = 768
-
+    dimension = len(embeddings.embed_query("dimension test"))
+    if not dimension:
+        raise ValueError("Embedding provider returned an empty vector.")
     if client.collection_exists(collection_name):
-        # Check if existing collection has matching dimensions
-        try:
-            collection_info = client.get_collection(collection_name)
-            existing_dim = collection_info.config.params.vectors.size
-            if existing_dim != embedding_dim:
-                logger.warning(
-                    f"Collection {collection_name} has {existing_dim}-dim vectors "
-                    f"but current model uses {embedding_dim}-dim. Recreating collection."
-                )
-                client.delete_collection(collection_name)
-                client.create_collection(
-                    collection_name=collection_name,
-                    vectors_config=models.VectorParams(
-                        size=embedding_dim, distance=models.Distance.COSINE
-                    ),
-                )
-        except Exception as e:
-            logger.warning(f"Could not verify collection dimensions: {e}")
+        _check_embedding_contract(client.get_collection(collection_name), dimension)
     else:
-        logger.info(
-            f"Creating Qdrant collection: {collection_name} ({embedding_dim}-dim)"
-        )
         client.create_collection(
             collection_name=collection_name,
             vectors_config=models.VectorParams(
-                size=embedding_dim, distance=models.Distance.COSINE
+                size=dimension, distance=models.Distance.COSINE
             ),
+            metadata={
+                "embedding_model": llm_config.embedding_id(),
+                "embedding_dimension": dimension,
+            },
         )
 
     # Batch processing
@@ -263,7 +171,11 @@ def create_vector_db(texts: List[Document], collection_name: str) -> None:
                     collection_name=collection_name,
                     embedding=embeddings,
                 )
-                vector_store.add_documents(batch)
+                ids = [
+                    str(uuid5(NAMESPACE_URL, f"coderag/{collection_name}/{i + offset}"))
+                    for offset in range(len(batch))
+                ]
+                vector_store.add_documents(batch, ids=ids)
                 break
             except Exception as e:
                 err_str = str(e).lower()
@@ -272,6 +184,8 @@ def create_vector_db(texts: List[Document], collection_name: str) -> None:
                     or "rate" in err_str
                     or "resource_exhausted" in err_str
                 ):
+                    if attempt + 1 == max_retries:
+                        raise
                     wait_time = (attempt + 1) * 30
                     logger.warning(
                         f"  [RATE_LIMIT] Rate limit hit, waiting {wait_time}s (retry {attempt + 1}/{max_retries})"
@@ -285,7 +199,9 @@ def create_vector_db(texts: List[Document], collection_name: str) -> None:
         if i + EMBEDDING_BATCH_SIZE < len(texts):
             time.sleep(EMBEDDING_BATCH_DELAY)
 
+    _write_sparse_index(texts, collection_name)
     logger.info(f"[OK] Successfully indexed chunks to {collection_name}")
+    return len(texts)
 
 
 # --- QA Chain Cache ---
@@ -375,6 +291,7 @@ def get_qa_chain(collection_name: str) -> Optional[ConversationalRetrievalChain]
         logger.error(f"[ERROR] Collection {collection_name} does not exist in Qdrant")
         return None
 
+    _check_embedding_contract(client.get_collection(collection_name))
     vectorstore = QdrantVectorStore(
         client=client, collection_name=collection_name, embedding=embeddings
     )
@@ -481,43 +398,81 @@ def get_qa_chain(collection_name: str) -> Optional[ConversationalRetrievalChain]
 # --- Resilience Helpers ---
 
 
-# Custom exception to act as our Circuit Breaker "Open" state indicator
-class CircuitBreakerOpenError(Exception):
+class CircuitBreakerOpenError(RuntimeError):
     pass
 
 
-@retry(
-    stop=stop_after_attempt(4),
-    wait=wait_exponential(multiplier=1, min=2, max=10),
-    retry=retry_if_exception_type(Exception),
-    reraise=True,
-)
+class GenerationCircuit:
+    """Short, per-worker cooldown after repeated transient provider failures."""
+
+    def __init__(self):
+        self.failures = 0
+        self.open_until = 0.0
+
+    def check(self):
+        now = time.monotonic()
+        if self.open_until > now:
+            raise CircuitBreakerOpenError(
+                "The model provider is temporarily unavailable."
+            )
+        if self.open_until:
+            # Allow a single recovery probe. A cancelled probe times out too.
+            self.open_until = now + 30
+
+    def success(self):
+        self.failures = 0
+        self.open_until = 0.0
+
+    def failure(self):
+        self.failures += 1
+        if self.failures >= 3:
+            self.open_until = time.monotonic() + 30
+
+
+_generation_circuit = GenerationCircuit()
+
+
+def _transient(exc):
+    code = (
+        getattr(exc, "status_code", None)
+        or getattr(getattr(exc, "response", None), "status_code", None)
+        or getattr(exc, "code", None)
+    )
+    return isinstance(
+        exc, (TimeoutError, ConnectionError, httpx.TransportError)
+    ) or code in (408, 429, 500, 502, 503, 504)
+
+
+async def _retry_generation(stream_factory):
+    for attempt in range(3):
+        _generation_circuit.check()
+        delivered = False
+        try:
+            async with asyncio.timeout(60):
+                async for event in stream_factory():
+                    delivered = True
+                    yield event
+            _generation_circuit.success()
+            return
+        except Exception as exc:
+            if not _transient(exc):
+                raise
+            _generation_circuit.failure()
+            if delivered or attempt == 2:
+                raise
+            await asyncio.sleep(2**attempt)
+
+
 async def invoke_chain_with_retry(chain, inputs: Dict[str, Any]):
-    """Reliable AI invocation with retries acting as a Circuit Breaker."""
-    try:
-        # Use ainvoke for better async support if available, otherwise fallback
-        logger.info(f"[INVOKING] Invoking chain with inputs: {list(inputs.keys())}")
-        result = await chain.ainvoke(inputs)
-        logger.info("[OK] Chain invocation successful")
-        return result
-    except TypeError as e:
-        logger.error(f"[FAILED] TypeError during chain invocation: {e}")
-        logger.error(f"Full traceback:\n{traceback.format_exc()}")
-        raise
-    except Exception as e:
-        logger.error(f"[FAILED] Error during chain invocation: {type(e).__name__}: {e}")
-        logger.error(f"Full traceback:\n{traceback.format_exc()}")
-        raise
+    async def invoke():
+        yield await chain.ainvoke(inputs)
+
+    # Exhaust the iterator so the circuit records completion.
+    async for result in _retry_generation(invoke):
+        answer = result
+    return answer
 
 
 async def astream_chain_with_retry(chain, inputs: Dict[str, Any]):
-    """Reliable AI streaming with retries."""
-    # Note: Retrying a stream is complex because we might have already yielded data.
-    # For now, we only retry if the stream fails immediately.
-    try:
-        logger.info(f"[STREAMING] Streaming chain with inputs: {list(inputs.keys())}")
-        async for chunk in chain.astream(inputs):
-            yield chunk
-    except Exception as e:
-        logger.error(f"[FAILED] Error during chain streaming: {e}")
-        yield {"answer": f"Error generating response: {str(e)}"}
+    async for event in _retry_generation(lambda: chain.astream(inputs)):
+        yield event

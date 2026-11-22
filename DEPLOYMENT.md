@@ -27,6 +27,9 @@ POSTGRES_PASSWORD=replace_with_a_unique_url_safe_password
 POSTGRES_DB=coderag
 
 DEFAULT_LLM_PROVIDER=gemini
+CHAT_MODEL=gemini-3.5-flash-lite
+EMBEDDING_MODEL=gemini-embedding-001
+JUDGE_MODEL=gemini-3.5-flash-lite
 GOOGLE_API_KEY=replace_with_a_real_google_key
 
 # Leave both blank when GitHub OAuth is not used.
@@ -52,7 +55,7 @@ docker compose --env-file .env.production ps
 docker compose --env-file .env.production logs --tail=100 backend migrate celery-worker
 ```
 
-The `migrate` job runs Alembic before API/worker services start. Do not run multiple Compose projects against the same database during a release.
+The `migrate` job runs Alembic before API/worker services start. Do not run multiple Compose projects against the same database during a release. Production readiness checks the configured provider through its model metadata API. For a private deterministic smoke run, set DEFAULT_LLM_PROVIDER=fake, CHAT_MODEL=deterministic-chat-v1 and ALLOW_FAKE_PROVIDER=true, and clear all provider keys. See [the model lifecycle decision](docs/adr/0003-model-lifecycle.md) for the re-index and model-change procedure.
 
 > **Existing Qdrant data:** this release aligns the Qdrant server and Python client on the 1.20 line. A fresh deployment can start directly. If you have a volume created by the older 1.8 image, do not jump directly to this image: Qdrant guarantees only consecutive minor-version upgrades and does not support downgrades. Rebuild the index from source repositories or perform staged upgrades from a verified backup first.
 
