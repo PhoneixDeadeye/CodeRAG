@@ -31,7 +31,8 @@ RUN sed 's|http://backend:8000|http://127.0.0.1:8000|g' /etc/nginx/conf.d/defaul
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 # Keep the master process and workers unprivileged.
-RUN sed -i -e '/^user /d' -e 's|/var/run/nginx.pid|/tmp/nginx.pid|' /etc/nginx/nginx.conf \
+RUN sed -Ei -e '/^[[:space:]]*user[[:space:]]/d' -e 's|^[[:space:]]*pid[[:space:]]+[^;]+;|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
+    && grep -q '^pid /tmp/nginx.pid;' /etc/nginx/nginx.conf \
     && chown -R nginx:nginx /var/cache/nginx
 RUN apk add --no-cache --upgrade 'libxml2>=2.13.9-r3'
 USER nginx
