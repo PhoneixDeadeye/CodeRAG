@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Any, Dict
-from jose import JWTError, jwt
+import jwt
 from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
@@ -54,7 +54,7 @@ def get_refresh_token_claims(token: str) -> Optional[Dict[str, Any]]:
         if payload.get("type") != "refresh":
             return None
         return payload
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
 
 
@@ -128,7 +128,7 @@ async def _get_user_for_token(token: str, db: AsyncSession) -> Optional[User]:
         email: Optional[str] = payload.get("sub")
         if not email:
             return None
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
 
     result = await db.execute(select(User).filter(User.email == email))

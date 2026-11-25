@@ -75,7 +75,7 @@ async def test_only_current_guest_credentials_authorize(client):
     from app.services.auth import create_refresh_token, create_access_token
     from app.services.guest_identity import GUEST_LIFETIME
     from app.core.config import settings
-    from jose import jwt
+    import jwt
     from uuid import uuid4
 
     subject = str(uuid4())

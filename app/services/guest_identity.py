@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from fastapi import Depends, Header, HTTPException
-from jose import JWTError, jwt
+import jwt
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,12 +56,12 @@ async def credential(
             token,
             settings.SECRET_KEY,
             algorithms=["HS256"],
-            options={"require_exp": True, "require_sub": True},
+            options={"require": ["exp", "sub"]},
         )
         if claims.get("type") != "guest" or type(claims.get("generation")) is not int:
             raise _invalid()
         guest_id = str(UUID(claims["sub"]))
-    except (JWTError, ValueError, TypeError) as exc:
+    except (jwt.InvalidTokenError, ValueError, TypeError) as exc:
         raise _invalid() from exc
     guest = await db.scalar(
         select(GuestIdentity).where(
