@@ -1,35 +1,37 @@
 # Core AI/ML Dependencies
-langchain==0.2.0
-langchain-community==0.2.0
-langchain-core==0.2.43
-langchain-google-genai==1.0.5
-langchain-openai==0.1.7
-langchain-anthropic==0.1.15
-langchain-qdrant==0.2.1
+langchain-classic==1.1.0
+langchain-text-splitters==1.2.0
+langchain-community==0.4.2
+langchain-core==1.8.4
+langchain-google-genai==4.5.2
+langchain-openai==1.8.5
+langchain-anthropic==1.7.12
+langchain-qdrant==1.1.0
 qdrant-client==1.20.0
 
 
 # Re-ranking
-sentence-transformers==5.1.0
+sentence-transformers==6.3.0
+# Use the published CPU wheel on the production image.
+torch @ https://download-r2.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp311-cp311-manylinux_2_28_x86_64.whl#sha256=cee15855a32ad89a9bb27b8a9d6e07a859dcd2e11ed1b5561f3d6206e31a103b ; python_version == '3.11' and sys_platform == 'linux' and platform_machine == 'x86_64'
 
 # Code Processing
 gitpython==3.2.1
-tiktoken==0.6.0
+tiktoken==0.14.0
 tree-sitter==0.21.3
 tree-sitter-languages==1.10.2
 esprima==4.0.1
 
 # Search & Retrieval
 rank-bm25==0.2.2
-simsimd==3.7.7
 
 # Web Framework
 fastapi==0.124.4
 uvicorn[standard]==0.38.0
 python-multipart==0.0.34
-pydantic==2.12.5
+pydantic[email]==2.12.5
 pydantic-settings==2.12.0
-requests==2.32.5
+requests==2.34.2
 httpx==0.28.1
 aiofiles==24.1.0
 
@@ -52,12 +54,6 @@ tenacity==8.5.0
 # Configuration
 python-dotenv==1.2.1
 
-# Development & Quality Tools
-pytest==8.4.1
-pytest-asyncio==1.1.0
-mypy==1.19.1
-ruff==0.13.1
-locust==2.23.1
 # Observability
 sentry-sdk==1.45.0
 opentelemetry-api==1.24.0
@@ -69,5 +65,3 @@ opentelemetry-exporter-otlp==1.24.0
 cachetools==5.3.2
 celery==5.3.6
 redis==5.0.3
-
-

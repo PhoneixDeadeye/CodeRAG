@@ -1,6 +1,6 @@
 # tests/test_ingest.py
 from unittest.mock import patch, MagicMock
-from langchain.schema import Document
+from langchain_core.documents import Document
 import app.services.ingest as ingest
 
 

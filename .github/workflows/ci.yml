@@ -51,7 +51,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
       - name: Install dependencies
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+        run: python -m pip install --upgrade pip && pip install --require-hashes -r requirements-linux-dev.lock
       - name: Lint and format check
         run: |
           ruff check app tests --output-format=github
@@ -136,4 +136,4 @@ jobs:
       - name: Audit Python dependencies
         run: |
           python -m pip install --upgrade pip pip-audit
-          timeout 120 pip-audit -r requirements.txt
+          pip-audit --no-deps --disable-pip -r requirements-linux.lock

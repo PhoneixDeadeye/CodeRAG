@@ -8,7 +8,6 @@ import httpx
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models.fake import FakeListLLM
 from langchain_google_genai import GoogleGenerativeAI, GoogleGenerativeAIEmbeddings
-from google.auth.api_key import Credentials as GoogleAPIKey
 
 from app.core.config import DEFAULT_CHAT_MODELS, settings
 
@@ -87,14 +86,6 @@ def get_llm_client(
     )
 
 
-class SafeGoogleEmbeddings(GoogleGenerativeAIEmbeddings):
-    def embed_documents(self, texts):
-        return [list(result) for result in super().embed_documents(texts)]
-
-    def embed_query(self, text):
-        return list(super().embed_query(text))
-
-
 def embedding_id():
     if get_default_provider() == LLMProvider.FAKE:
         return "test/deterministic-32-v1"
@@ -107,10 +98,9 @@ def get_embedding_client(provider=None, *, api_key=None):
     key = api_key or settings.GOOGLE_API_KEY
     if not key:
         raise ValueError("Configure GOOGLE_API_KEY for embeddings.")
-    return SafeGoogleEmbeddings(
+    return GoogleGenerativeAIEmbeddings(
         model="models/" + settings.EMBEDDING_MODEL.removeprefix("models/"),
         google_api_key=key,
-        credentials=GoogleAPIKey(key),
     )
 
 

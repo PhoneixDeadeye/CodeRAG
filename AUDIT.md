@@ -129,3 +129,9 @@ The rerun ranked secret redaction seventh, URL protection sixth and rate limitin
 5. Measure accessibility, latency and cost on the staging deployment, then complete the release documents and tag the exact tested revision. Image scan, paid-provider latency, full five-repo evaluation, public URL, backup restore and production rollback are still open.
 
 No product-code edits were made during Phase 1. The before and after unit-suite counts match (backend 115 passed / 1 skipped; frontend 22 passed). The frontend production build passed. Scanner outputs and test fixtures were generated outside versioned product sources. The working tree already contained uncommitted implementation edits before this audit. A fresh checkout of the base commit therefore does not reproduce this precise product snapshot.
+
+## Findings from the clean dependency installation on 25 November 2026
+
+The production image build at ebdd464 failed during pip resolution. The manifest pins tiktoken 0.6.0 while the OpenAI adapter requires 0.7.0 or later. An existing developer environment passed its tests despite the inconsistent manifest. This blocks a clean deployment.
+
+The first full Linux production lock scan after the direct-dependency upgrades found three additional High matches. Starlette 0.50.0 affected form-body limits in the login parser (CVE-2026-54283) and Windows static-file serving (CVE-2026-48818). Production static files are served by Nginx on Linux. Protobuf 4.25.9 had a recursion-depth advisory (CVE-2026-0994). The tracing exporter serializes spans, and no public Protobuf parse route was identified. Upgrade the constraining FastAPI and OpenTelemetry packages and repeat the full lock and image scans before release. The baseline advisory inventory is in [the dependency findings](docs/dependency-findings.md).

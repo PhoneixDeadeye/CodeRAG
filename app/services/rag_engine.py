@@ -11,15 +11,18 @@ from app.services import llm_config
 from langchain_qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
-from langchain.chains import ConversationalRetrievalChain
-from langchain.memory import ConversationBufferWindowMemory
+from langchain_classic.chains import ConversationalRetrievalChain
+from langchain_classic.memory import ConversationBufferWindowMemory
 from langchain_core.prompts import PromptTemplate
 from langchain_core.documents import Document
 
 # --- Retrieval & Reranking ---
 from langchain_community.retrievers import BM25Retriever
-from langchain.retrievers import EnsembleRetriever, ContextualCompressionRetriever
-from langchain.retrievers.document_compressors import CrossEncoderReranker
+from langchain_classic.retrievers import (
+    EnsembleRetriever,
+    ContextualCompressionRetriever,
+)
+from langchain_classic.retrievers.document_compressors import CrossEncoderReranker
 from langchain_community.cross_encoders import HuggingFaceCrossEncoder
 from langchain_core.retrievers import BaseRetriever
 
@@ -254,10 +257,7 @@ def _clone_chain_with_fresh_memory(
     fresh_memory = ConversationBufferWindowMemory(
         k=10, memory_key="chat_history", return_messages=True, output_key="answer"
     )
-    # Pydantic v1 copy() drops fields excluded from serialization, including
-    # callbacks used by ainvoke. Reuse the validated runtime components while
-    # constructing a separate field dictionary and memory for this request.
-    return type(chain).construct(**{**vars(chain), "memory": fresh_memory})
+    return chain.model_copy(update={"memory": fresh_memory})
 
 
 def clear_qa_chain_cache(collection_name: Optional[str] = None) -> None:

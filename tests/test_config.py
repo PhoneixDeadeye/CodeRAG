@@ -213,7 +213,7 @@ class TestConversationMemoryWindowing:
 
     def test_memory_has_window_limit(self):
         """QA chain memory should use windowed memory, not unbounded buffer."""
-        from langchain.memory import ConversationBufferWindowMemory
+        from langchain_classic.memory import ConversationBufferWindowMemory
 
         # Verify we can create the windowed memory
         memory = ConversationBufferWindowMemory(
