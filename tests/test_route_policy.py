@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from fastapi.routing import iter_route_contexts
+
 from app.api.main import app
 
 
@@ -16,7 +18,7 @@ def test_every_route_has_its_reviewed_policy():
             assert endpoint not in policies
             policies[endpoint] = guard
     observed = set()
-    for route in app.routes:
+    for route in iter_route_contexts(app.routes):
         dependencies = {
             d.call.__name__
             for d in getattr(getattr(route, "dependant", None), "dependencies", [])
