@@ -63,5 +63,5 @@ opentelemetry-exporter-otlp-proto-http==1.45.2
 
 # Caching & Background Jobs
 cachetools==5.3.2
-celery==5.3.6
-redis==5.0.3
+celery[redis]==5.7.0
+redis==6.4.0
