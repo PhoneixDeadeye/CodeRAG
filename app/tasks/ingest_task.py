@@ -59,10 +59,9 @@ def ingest_repository_task(
 
     except Exception as exc:
         logger.error(f"Ingestion task failed for repo {repo_id}: {exc}", exc_info=True)
-        self.update_state(
-            state="FAILURE",
-            meta={"step": "error", "progress": 0, "message": str(exc)},
-        )
+        # Celery owns the terminal FAILURE record. Storing an arbitrary progress
+        # dictionary as FAILURE makes its JSON result backend unable to deserialize
+        # the exception when the task is retried.
         raise self.retry(exc=exc)
 
 
