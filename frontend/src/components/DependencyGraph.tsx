@@ -315,7 +315,7 @@ export const DependencyGraph: React.FC<DependencyGraphProps> = ({
                             </div>
                             <div className="space-y-2">
                                 <p className="text-white text-xl font-black tracking-tight">Analyzing Archetype...</p>
-                                <p className="text-text-muted text-xs font-bold uppercase tracking-[0.2em]">Tracing dependencies & references</p>
+                                <p className="text-text-muted text-xs font-bold uppercase tracking-[0.2em]">Tracing dependencies and references</p>
                             </div>
                         </div>
                     </div>

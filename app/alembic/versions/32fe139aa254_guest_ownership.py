@@ -32,8 +32,18 @@ def upgrade():
     # Historical unowned rows have no proof of ownership. Preserve their data
     # under an expired principal for which no credential has ever been issued.
     bind = op.get_bind()
-    suspect = "user_id IS NULL OR replace(local_path, chr(92), '/') ~ '(^|/)guests/[^/]+/repos/[^/]+/source/?$'"
-    if bind.scalar(sa.text(f"SELECT count(*) FROM repositories WHERE {suspect}")):
+    repos = sa.table(
+        "repositories",
+        sa.column("user_id"),
+        sa.column("guest_id"),
+        sa.column("local_path"),
+    )
+    normalized_path = sa.func.replace(repos.c.local_path, sa.func.chr(92), "/")
+    suspect = sa.or_(
+        repos.c.user_id.is_(None),
+        normalized_path.regexp_match(r"(^|/)guests/[^/]+/repos/[^/]+/source/?$"),
+    )
+    if bind.scalar(sa.select(sa.exists().where(suspect))):
         quarantine = str(uuid4())
         bind.execute(
             guests.insert().values(
@@ -41,10 +51,7 @@ def upgrade():
             )
         )
         bind.execute(
-            sa.text(
-                f"UPDATE repositories SET guest_id=:id, user_id=NULL WHERE {suspect}"
-            ),
-            {"id": quarantine},
+            repos.update().where(suspect).values(guest_id=quarantine, user_id=None)
         )
     # Older chat handlers committed before checking the supplied repository.
     # Preserve ambiguous rows without exposing the repository or conversation.

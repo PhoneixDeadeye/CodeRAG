@@ -2,8 +2,10 @@ import { render } from '@testing-library/react';
 import App from './App';
 import { describe, it, expect, vi } from 'vitest';
 
+type ApiModule = typeof import('./lib/api');
+
 vi.mock('./lib/api', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('./lib/api')>();
+    const actual = await importOriginal<ApiModule>();
     return {
         ...actual,
         getConfig: vi.fn().mockResolvedValue({ current_repo: null, is_guest: true }),
