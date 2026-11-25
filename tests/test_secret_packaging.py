@@ -20,3 +20,14 @@ def test_deployment_env_files_are_excluded_from_git_and_image_contexts():
     for context in (root, root / "frontend"):
         rules = (context / ".dockerignore").read_text(encoding="utf-8").splitlines()
         assert {".env", ".env.*", "**/.env", "**/.env.*"} <= set(rules)
+
+
+def test_runtime_images_limit_source_and_run_unprivileged():
+    root = Path(__file__).resolve().parents[1]
+    backend = (root / "Dockerfile").read_text()
+    frontend = (root / "frontend/Dockerfile").read_text()
+    assert "COPY --chown=coderag:coderag . ." not in backend
+    assert "COPY app ./app" in backend
+    assert "--require-hashes" in backend
+    assert "USER coderag" in backend
+    assert "USER nginx" in frontend

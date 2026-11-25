@@ -1,5 +1,5 @@
 # Multi-stage build for optimized production image
-FROM python:3.11-slim as builder
+FROM python:3.11-slim AS builder
 
 WORKDIR /app
 
@@ -12,8 +12,8 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements and install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+COPY requirements-linux.lock .
+RUN pip install --no-cache-dir --user --require-hashes -r requirements-linux.lock
 
 # Production stage
 FROM python:3.11-slim
@@ -30,7 +30,8 @@ WORKDIR /app
 COPY --from=builder /root/.local /home/coderag/.local
 
 # Copy application code
-COPY --chown=coderag:coderag . .
+COPY app ./app
+COPY alembic.ini .
 
 # Set environment variables
 ENV PATH=/home/coderag/.local/bin:$PATH \
@@ -39,7 +40,7 @@ ENV PATH=/home/coderag/.local/bin:$PATH \
     LOG_LEVEL=INFO
 
 # Create data directory with proper permissions
-RUN mkdir -p /app/data && chown -R coderag:coderag /app/data
+RUN mkdir -p /app/data /app/logs && chown coderag:coderag /app/data /app/logs
 
 # Switch to non-root user
 USER coderag

@@ -30,8 +30,10 @@ RUN sed 's|http://backend:8000|http://127.0.0.1:8000|g' /etc/nginx/conf.d/defaul
 # Copy built assets from builder
 COPY --from=builder /app/dist /usr/share/nginx/html
 
-# Expose port 80
-EXPOSE 80
-
-# nginx runs as non-root by default in alpine
+# Keep the master process and workers unprivileged.
+RUN sed -i -e '/^user /d' -e 's|/var/run/nginx.pid|/tmp/nginx.pid|' /etc/nginx/nginx.conf \
+    && chown -R nginx:nginx /var/cache/nginx
+USER nginx
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s CMD wget -q -O /dev/null http://127.0.0.1:8080/
 CMD ["nginx", "-g", "daemon off;"]
