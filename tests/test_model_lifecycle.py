@@ -1,3 +1,5 @@
+from functools import partial
+
 import pytest
 from unittest.mock import patch
 from pydantic import ValidationError
@@ -15,10 +17,24 @@ def test_model_identifiers_validated():
 
 def test_embedding_transport_receives_usable_credential(monkeypatch):
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", "disposable-sdk-fixture")
-    transport = llm_config.get_embedding_client().client.transport
-    headers = {}
-    transport._credentials.apply(headers)
-    assert headers["x-goog-api-key"] == "disposable-sdk-fixture"
+
+    def receive(request):
+        assert request.headers["x-goog-api-key"] == "disposable-sdk-fixture"
+        return httpx.Response(200, json={"embeddings": [{"values": [0.25, 0.75]}]})
+
+    # Exercise the SDK's complete request construction without provider traffic.
+    monkeypatch.setattr(
+        llm_config,
+        "GoogleGenerativeAIEmbeddings",
+        partial(
+            llm_config.GoogleGenerativeAIEmbeddings,
+            client_args={"transport": httpx.MockTransport(receive)},
+        ),
+    )
+    assert llm_config.get_embedding_client().embed_query("offline fixture") == [
+        0.25,
+        0.75,
+    ]
 
 
 async def test_retired_chat_model_reported_and_metadata_check_cached(monkeypatch):
