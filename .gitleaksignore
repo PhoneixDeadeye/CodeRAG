@@ -1,0 +1,4 @@
+# Historical synthetic values in the API documentation and ingestion-redaction fixture.
+4a25d399fcc3e95668b0402d08c433d53be75769:API_DOCS.md:generic-api-key:41
+4a25d399fcc3e95668b0402d08c433d53be75769:API_DOCS.md:generic-api-key:66
+3b2af7f0db8de7b7f1a39267f8a5d3de7a18d40c:tests/test_ingest.py:generic-api-key:54
