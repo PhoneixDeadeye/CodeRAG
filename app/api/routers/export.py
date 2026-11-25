@@ -4,6 +4,9 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.orm import joinedload
+from html import escape
+from urllib.parse import quote
 from app.core.database import get_db, User, ChatSession, ChatMessage
 from app.services.auth import get_current_user
 from datetime import datetime, timezone
@@ -13,6 +16,21 @@ import json
 
 router = APIRouter(prefix="/api/v1/export", tags=["export"])
 logger = logging.getLogger("CodeRAG.Export")
+
+
+def attachment_headers(session: ChatSession, extension: str) -> dict[str, str]:
+    name = (
+        "".join(c for c in (session.name or "") if c.isalnum() or c in " -_")[
+            :50
+        ].strip()
+        or "chat"
+    )
+    suffix = f"_{session.created_at:%Y%m%d}.{extension}"
+    ascii_name = name.encode("ascii", "ignore").decode().strip() or "chat"
+    encoded = quote(name + suffix, safe="")
+    return {
+        "Content-Disposition": f"""attachment; filename="{ascii_name}{suffix}"; filename*=UTF-8''{encoded}"""
+    }
 
 
 def generate_markdown(session: ChatSession, messages: list) -> str:
@@ -122,10 +140,10 @@ def generate_html_for_pdf(session: ChatSession, messages: list) -> str:
     </style>
 </head>
 <body>
-    <h1>📝 {session.name or "Chat Session"}</h1>
+    <h1>📝 {escape(session.name or "Chat Session")}</h1>
     <div class="meta">
         <p><strong>Created:</strong> {session.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")}</p>
-        <p><strong>Repository:</strong> {session.repo.name if session.repo else "None"}</p>
+        <p><strong>Repository:</strong> {escape(session.repo.name) if session.repo else "None"}</p>
     </div>
 """
 
@@ -180,9 +198,9 @@ async def export_session_markdown(
     """
     # Get session
     result = await db.execute(
-        select(ChatSession).filter(
-            ChatSession.id == session_id, ChatSession.user_id == user.id
-        )
+        select(ChatSession)
+        .options(joinedload(ChatSession.repo))
+        .filter(ChatSession.id == session_id, ChatSession.user_id == user.id)
     )
     session = result.scalars().first()
 
@@ -200,18 +218,12 @@ async def export_session_markdown(
     # Generate markdown
     content = generate_markdown(session, messages)
 
-    # Create filename
-    safe_name = "".join(
-        c for c in (session.name or "chat") if c.isalnum() or c in " -_"
-    )[:50]
-    filename = f"{safe_name}_{session.created_at.strftime('%Y%m%d')}.md"
-
     logger.info(f"Exporting session {session_id} as Markdown for user {user.id}")
 
     return Response(
         content=content,
         media_type="text/markdown",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=attachment_headers(session, "md"),
     )
 
 
@@ -228,9 +240,9 @@ async def export_session_html(
     """
     # Get session
     result = await db.execute(
-        select(ChatSession).filter(
-            ChatSession.id == session_id, ChatSession.user_id == user.id
-        )
+        select(ChatSession)
+        .options(joinedload(ChatSession.repo))
+        .filter(ChatSession.id == session_id, ChatSession.user_id == user.id)
     )
     session = result.scalars().first()
 
@@ -248,18 +260,12 @@ async def export_session_html(
     # Generate HTML
     content = generate_html_for_pdf(session, messages)
 
-    # Create filename
-    safe_name = "".join(
-        c for c in (session.name or "chat") if c.isalnum() or c in " -_"
-    )[:50]
-    filename = f"{safe_name}_{session.created_at.strftime('%Y%m%d')}.html"
-
     logger.info(f"Exporting session {session_id} as HTML for user {user.id}")
 
     return Response(
         content=content,
         media_type="text/html",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=attachment_headers(session, "html"),
     )
 
 
@@ -277,9 +283,9 @@ async def export_session_json(
 
     # Get session
     result = await db.execute(
-        select(ChatSession).filter(
-            ChatSession.id == session_id, ChatSession.user_id == user.id
-        )
+        select(ChatSession)
+        .options(joinedload(ChatSession.repo))
+        .filter(ChatSession.id == session_id, ChatSession.user_id == user.id)
     )
     session = result.scalars().first()
 
@@ -326,16 +332,10 @@ async def export_session_json(
 
     content = json.dumps(data, indent=2, ensure_ascii=False)
 
-    # Create filename
-    safe_name = "".join(
-        c for c in (session.name or "chat") if c.isalnum() or c in " -_"
-    )[:50]
-    filename = f"{safe_name}_{session.created_at.strftime('%Y%m%d')}.json"
-
     logger.info(f"Exporting session {session_id} as JSON for user {user.id}")
 
     return Response(
         content=content,
         media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=attachment_headers(session, "json"),
     )
