@@ -87,8 +87,12 @@ venv\Scripts\activate
 # On Linux/Mac:
 source venv/bin/activate
 
-# Install dependencies
-pip install -r requirements.txt
+# Install the Python 3.11 development lock for your platform
+# Windows x86-64
+python -m pip install --require-hashes -r requirements-win-dev.lock
+# Linux x86-64
+python -m pip install --require-hashes -r requirements-linux-dev.lock
+# Other platforms can resolve the development manifest with pip install -r requirements-dev.in.
 
 # Start the API server
 uvicorn app.api.main:app --reload --host 0.0.0.0 --port 8000

@@ -30,7 +30,7 @@ fastapi==0.165.0
 uvicorn[standard]==0.38.0
 python-multipart==0.0.34
 pydantic[email]==2.12.5
-pydantic-settings==2.12.0
+pydantic-settings==2.14.2
 requests==2.34.2
 httpx==0.28.1
 aiofiles==24.1.0
@@ -52,10 +52,10 @@ cryptography==50.0.2
 tenacity==8.5.0
 
 # Configuration
-python-dotenv==1.2.1
+python-dotenv==1.2.2
 
 # Observability
-sentry-sdk==1.45.0
+sentry-sdk==1.45.1
 opentelemetry-api==1.45.2
 opentelemetry-sdk==1.45.2
 opentelemetry-instrumentation-fastapi==0.66b2
