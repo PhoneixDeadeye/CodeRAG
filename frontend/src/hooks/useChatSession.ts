@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { sendChatMessage, streamChatMessage, submitFeedback, loadSession, getSymbols, type ChatResponse } from '../lib/api';
+import { streamChatMessage, submitFeedback, loadSession, getSymbols } from '../lib/api';
 import { useToast } from '../components/Toast';
 import type { Message } from '../components/chat/MessageBubble';
 import { logger } from '../lib/logger';
@@ -9,9 +9,16 @@ interface UseChatSessionProps {
     repoId?: string;
     contextFiles: string[];
     onNewChat?: () => void;
+    onSessionCreated?: (sessionId: string) => void;
 }
 
-export function useChatSession({ sessionId, repoId, contextFiles, onNewChat }: UseChatSessionProps) {
+export function useChatSession({
+    sessionId,
+    repoId,
+    contextFiles,
+    onNewChat,
+    onSessionCreated,
+}: UseChatSessionProps) {
     const [messages, setMessages] = useState<Message[]>([]);
     const [input, setInput] = useState('');
     const [loading, setLoading] = useState(false);
@@ -161,8 +168,8 @@ export function useChatSession({ sessionId, repoId, contextFiles, onNewChat }: U
                         return updated;
                     });
                 },
-                onSessionId: () => {
-                    // Session ID from stream — could update session state if needed
+                onSessionId: (createdSessionId: string) => {
+                    onSessionCreated?.(createdSessionId);
                 },
                 onDone: () => {
                     setLoading(false);
@@ -179,35 +186,11 @@ export function useChatSession({ sessionId, repoId, contextFiles, onNewChat }: U
 
             setLoading(false);
         } catch {
-            // Streaming failed (network, server down) — fall back to non-streaming
-            // Remove the empty streaming placeholder
+            // A stream may have reached the provider before the connection breaks.
+            // Retrying automatically could create a second charged answer.
             setMessages(prev => prev.filter(m => !(m.role === 'assistant' && m.content === '' && m === prev[prev.length - 1])));
-
-            try {
-                const response: ChatResponse = await sendChatMessage(fullQuery, sessionId || undefined, repoId);
-                const assistantMessage: Message = {
-                    role: 'assistant',
-                    content: response.answer,
-                    sources: response.sources,
-                    timestamp: Date.now()
-                };
-                setMessages(prev => [...prev, assistantMessage]);
-            } catch (err: any) {
-                const error = err as { response?: { data?: { detail?: string }, status?: number }, isTimeout?: boolean, message?: string };
-                let errorMessage = 'Failed to get response.';
-                if (error.isTimeout) {
-                    errorMessage = 'Request timed out.';
-                } else if (error.response?.status === 400) {
-                    errorMessage = error.response?.data?.detail || 'Invalid request.';
-                } else if (error.response?.status === 500) {
-                    errorMessage = 'Server error.';
-                } else if (error.message) {
-                    errorMessage = error.message;
-                }
-                setError(errorMessage);
-            } finally {
-                setLoading(false);
-            }
+            setError('The connection ended before the response completed. Use Retry to send a new request.');
+            setLoading(false);
         }
     };
 

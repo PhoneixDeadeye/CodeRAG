@@ -269,6 +269,8 @@ function AppContent() {
         setActiveRepoId={setActiveRepoId}
         currentSession={currentSession}
         currentSessionName={currentSessionName}
+        setCurrentSession={setCurrentSession}
+        setCurrentSessionName={setCurrentSessionName}
         currentRepo={currentRepo}
         onSourceClick={handleSourceClick}
         onNewChat={handleNewChat}

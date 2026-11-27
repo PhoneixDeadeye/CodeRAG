@@ -50,6 +50,8 @@ interface MainViewProps {
     // Session State
     currentSession: string | null;
     currentSessionName: string;
+    setCurrentSession: (sessionId: string | null) => void;
+    setCurrentSessionName: (name: string) => void;
     currentRepo: string;
 
     // Handlers
@@ -88,6 +90,8 @@ export function MainView({
     activeRepoId,
     currentSession,
     currentSessionName,
+    setCurrentSession,
+    setCurrentSessionName,
     currentRepo,
     onSourceClick,
     onNewChat,
@@ -179,6 +183,10 @@ export function MainView({
                                         repoName={currentRepo}
                                         repoId={activeRepoId}
                                         onNewChat={onNewChat}
+                                        onSessionCreated={(sessionId) => {
+                                            setCurrentSession(sessionId);
+                                            setCurrentSessionName('Current chat');
+                                        }}
                                     />
                                 </Suspense>
                             </ErrorBoundary>
