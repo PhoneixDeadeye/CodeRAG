@@ -19,7 +19,9 @@ def test_retry_does_not_write_an_invalid_failure_result(monkeypatch):
     def retry(*, exc):
         raise exc
 
-    monkeypatch.setattr(ingest_task.ingest_repository_task, "update_state", update_state)
+    monkeypatch.setattr(
+        ingest_task.ingest_repository_task, "update_state", update_state
+    )
     monkeypatch.setattr(ingest_task.ingest_repository_task, "retry", retry)
     with pytest.raises(RuntimeError, match="index unavailable"):
         ingest_task.ingest_repository_task.run("repo", "upload://repo", "/tmp/repo")
