@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { Terminal, GitBranch, Clock, CheckCircle2, AlertCircle, Loader2, Download, FileCode, Layers, Database } from 'lucide-react';
 import clsx from 'clsx';
 import type { IngestionJob } from '../../hooks/useIngestion';
@@ -11,6 +11,7 @@ interface IngestionStatusProps {
 
 export const IngestionStatus: React.FC<IngestionStatusProps> = ({ job, getStepStatus }) => {
     const logContainerRef = useRef<HTMLDivElement>(null);
+    const [currentTime, setCurrentTime] = useState(() => job.startedAt.getTime());
 
     // Auto-scroll logs
     useEffect(() => {
@@ -18,6 +19,11 @@ export const IngestionStatus: React.FC<IngestionStatusProps> = ({ job, getStepSt
             logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
         }
     }, [job.logs]);
+
+    useEffect(() => {
+        const timer = window.setInterval(() => setCurrentTime(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, [job.startedAt]);
 
     return (
         <section className="animate-slide-in-right">
@@ -49,7 +55,7 @@ export const IngestionStatus: React.FC<IngestionStatusProps> = ({ job, getStepSt
                                 <span className="text-white/20">•</span>
                                 <span className="text-xs flex items-center gap-1">
                                     <Clock className="w-3 h-3" />
-                                    Started {Math.floor((Date.now() - job.startedAt.getTime()) / 1000)}s ago
+                                    Started {Math.max(0, Math.floor((currentTime - job.startedAt.getTime()) / 1000))}s ago
                                 </span>
                             </div>
                         </div>

@@ -60,7 +60,9 @@ jobs:
         env:
           GOOGLE_API_KEY: disposable-offline-unit-fixture
           HF_HUB_OFFLINE: "1"
-        run: python -m pytest -q --tb=short
+        run: >-
+          python -m pytest -q --tb=short --cov=app/core
+          --cov-report=term-missing --cov-fail-under=85
       - name: Verify tenant isolation on PostgreSQL and Qdrant
         env:
           SQL_ALCHEMY_DATABASE_URL: postgresql+asyncpg://coderag_test:disposable_ci@localhost:5432/tests
@@ -89,11 +91,11 @@ jobs:
         run: npm ci
       - name: Lint, test, and build
         run: |
-          npm run lint
-          npm test -- --run --maxWorkers=1
+          npm run lint -- --max-warnings=0
+          npm run test:coverage -- --maxWorkers=1
           npm run build
-      - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+      - name: Audit all locked dependencies
+        run: npm audit --audit-level=high
 
   containers:
     name: Container quality gate
@@ -116,6 +118,9 @@ jobs:
       CHAT_MODEL: deterministic-chat-v1
       ENABLE_RERANKER: "false"
       DISTRIBUTED_RATE_LIMITING: "true"
+      # The isolated browser contexts each issue a guest identity; keep the
+      # normal production IP limit out of this synthetic journey suite.
+      LOGIN_RATE_LIMIT: "1000"
     steps:
       - uses: actions/checkout@v4
       - name: Generate disposable deployment credentials
@@ -148,6 +153,20 @@ jobs:
         run: |
           docker compose up --no-build --wait --wait-timeout 300
           docker compose exec -T backend python - < scripts/smoke_stack.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Run browser journeys against the production stack
+        env:
+          E2E_EXTERNAL_SERVERS: "1"
+          PLAYWRIGHT_BASE_URL: http://stage.example.test:5173
+        run: |
+          echo "127.0.0.1 stage.example.test" | sudo tee -a /etc/hosts
+          npm ci
+          npx playwright install --with-deps
+          npm test
       - name: Scan the exact runtime images
         run: |
           for image in coderag-backend:ci coderag_ci-frontend:latest; do
@@ -173,8 +192,12 @@ jobs:
       - name: Audit Python dependencies
         run: |
           python -m pip install --upgrade pip pip-audit
-          python scripts/audit_lock.py "$RUNNER_TEMP/requirements.txt"
-          pip-audit --strict --no-deps --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+          python scripts/audit_lock.py "$RUNNER_TEMP/requirements-runtime.txt" --lock requirements-linux.lock
+          python scripts/audit_lock.py "$RUNNER_TEMP/requirements-linux-dev.txt" --lock requirements-linux-dev.lock
+          python scripts/audit_lock.py "$RUNNER_TEMP/requirements-windows-dev.txt" --lock requirements-win-dev.lock
+          pip-audit --strict --no-deps --disable-pip -r "$RUNNER_TEMP/requirements-runtime.txt"
+          pip-audit --strict --no-deps --disable-pip -r "$RUNNER_TEMP/requirements-linux-dev.txt"
+          pip-audit --strict --no-deps --disable-pip -r "$RUNNER_TEMP/requirements-windows-dev.txt"
       - name: Scan history for credentials
         run: |
           docker run --rm -v "$PWD:/src:ro" -w /src -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact=100 --log-opts=--all .

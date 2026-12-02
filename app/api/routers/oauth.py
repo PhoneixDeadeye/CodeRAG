@@ -42,6 +42,48 @@ _AUTH_CODE_TTL_SECONDS = 2 * 60
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
 GITHUB_USER_URL = "https://api.github.com/user"
+GITHUB_EMAILS_URL = "https://api.github.com/user/emails"
+
+
+async def _verified_primary_email(
+    client: httpx.AsyncClient, access_token: str
+) -> str | None:
+    """Return only GitHub's verified primary email; profile email is not proof."""
+    try:
+        response = await client.get(
+            GITHUB_EMAILS_URL,
+            headers={
+                "Authorization": f"token {access_token}",
+                "Accept": "application/json",
+            },
+        )
+    except httpx.RequestError as exc:
+        logger.warning("GitHub email lookup failed: %s", type(exc).__name__)
+        return None
+
+    if response.status_code != 200:
+        logger.warning("GitHub email lookup returned HTTP %s", response.status_code)
+        return None
+
+    try:
+        emails = response.json()
+    except ValueError:
+        return None
+    if not isinstance(emails, list):
+        return None
+
+    for entry in emails:
+        if not isinstance(entry, dict):
+            continue
+        email = entry.get("email")
+        if (
+            entry.get("primary") is True
+            and entry.get("verified") is True
+            and isinstance(email, str)
+            and email.strip()
+        ):
+            return email.strip().lower()
+    return None
 
 
 async def _store_one_time_value(
@@ -178,11 +220,20 @@ async def github_callback(
             )
 
         github_user = user_response.json()
+        verified_email = await _verified_primary_email(client, access_token)
 
-    github_id = str(github_user.get("id"))
+    raw_github_id = github_user.get("id")
+    if not isinstance(raw_github_id, (str, int)) or not str(raw_github_id).isdigit():
+        raise HTTPException(
+            status_code=502, detail="GitHub returned an invalid user ID"
+        )
+
+    github_id = str(raw_github_id)
     github_username = github_user.get("login")
     avatar_url = github_user.get("avatar_url")
-    email = github_user.get("email") or f"{github_username}@github.coderag"
+    # Never use the profile email as an identity claim. If GitHub has no
+    # verified primary address, use a stable provider-scoped placeholder.
+    email = verified_email or f"github-{github_id}@users.github.coderag"
 
     # Find or create user
     user_id = state_data.get("user_id")
@@ -207,32 +258,41 @@ async def github_callback(
         user = result.scalar_one_or_none()
 
         if not user:
-            # Check by email
-            result = await db.execute(select(User).where(User.email == email))
-            user = result.scalar_one_or_none()
-
-            if user:
-                user.github_id = github_id
-                user.avatar_url = avatar_url
-            else:
-                # Create new user
-                from passlib.context import CryptContext
-
-                pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-                username = github_username or f"github-{github_id}"
-                new_org = Organization(name=f"{username}'s Workspace")
-                user = User(
-                    id=generate_uuid(),
-                    email=email,
-                    hashed_password=pwd_context.hash(secrets.token_urlsafe(32)),
-                    github_id=github_id,
-                    avatar_url=avatar_url,
-                    organization=new_org,
-                    organization_role="owner",
+            # A verified GitHub email still does not prove ownership of an
+            # existing CodeRAG account. Require a signed-in user to link it.
+            if verified_email:
+                result = await db.execute(
+                    select(User).where(User.email == verified_email)
                 )
-                db.add(new_org)
-                db.add(user)
+                if result.scalar_one_or_none():
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "A CodeRAG account already uses this verified email. "
+                            "Sign in first, then connect GitHub from account settings."
+                        ),
+                    )
+
+            # Create a new user whose identity is bound to the immutable GitHub
+            # account ID. The provider-scoped placeholder avoids relying on an
+            # unverified or mutable profile email.
+            from passlib.context import CryptContext
+
+            pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+            username = github_username or f"github-{github_id}"
+            new_org = Organization(name=f"{username}'s Workspace")
+            user = User(
+                id=generate_uuid(),
+                email=email,
+                hashed_password=pwd_context.hash(secrets.token_urlsafe(32)),
+                github_id=github_id,
+                avatar_url=avatar_url,
+                organization=new_org,
+                organization_role="owner",
+            )
+            db.add(new_org)
+            db.add(user)
 
     # Store only an encrypted GitHub token, replacing an older account token.
     github_token = await db.scalar(

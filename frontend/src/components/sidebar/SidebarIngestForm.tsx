@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Loader2, Download, CheckCircle2, AlertCircle } from 'lucide-react';
 import clsx from 'clsx';
 import { ingestRepo } from '../../lib/api';
+import { getApiErrorMessage } from '../../lib/errors';
 
 interface SidebarIngestFormProps {
     onIngestComplete: () => void;
@@ -35,9 +36,9 @@ export const SidebarIngestForm: React.FC<SidebarIngestFormProps> = ({
             setTimeout(() => {
                 onClose();
             }, 1500);
-        } catch (err: any) {
+        } catch (err: unknown) {
             setStatus('error');
-            setMessage(err.response?.data?.detail || 'Failed to ingest repository.');
+            setMessage(getApiErrorMessage(err, 'Failed to ingest repository.'));
         } finally {
             setLoading(false);
         }

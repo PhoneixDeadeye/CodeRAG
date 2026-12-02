@@ -2,10 +2,11 @@ import { lazy, Suspense, useCallback, useEffect } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { KeyboardShortcuts } from './components/KeyboardShortcuts';
 import { useKeyboardShortcutsModal } from './hooks/useKeyboardShortcutsModal';
-import { WelcomeModal, useWelcomeModal } from './components/WelcomeModal';
+import { WelcomeModal } from './components/WelcomeModal';
+import { useWelcomeModal } from './hooks/useWelcomeModal';
 import { Menu } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
-import { useToast } from './components/Toast';
+import { useToast } from './components/toastContext';
 import { getFileContent } from './lib/api';
 import type { SourceDocument } from './lib/api';
 import { logger } from './lib/logger';
@@ -90,7 +91,10 @@ function AppContent() {
   } = useWorkspaceState();
 
   const handleSourceClick = useCallback((source: SourceDocument, lines?: number[]) => {
-    getFileContent(source.source, activeRepoId).then(file => {
+    const sourceRepoId = typeof source.metadata?.repo_id === 'string'
+      ? source.metadata.repo_id
+      : activeRepoId;
+    getFileContent(source.source || source.metadata?.source || '', sourceRepoId).then(file => {
       setActiveFile(file);
       setHighlightLines(lines || []);
       setShowDependencyGraph(false);
@@ -237,6 +241,9 @@ function AppContent() {
 
       <button
         onClick={() => setSidebarOpen(!sidebarOpen)}
+        aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
+        aria-expanded={sidebarOpen}
+        aria-controls="primary-navigation"
         className="md:hidden fixed top-4 left-4 z-30 p-2 bg-black border border-border-default text-primary shadow-[4px_4px_0px_0px_white] hover:shadow-none hover:translate-x-0.5 hover:translate-y-0.5 transition-all rounded-none"
       >
         <Menu className="w-5 h-5" />

@@ -13,6 +13,16 @@ vi.mock('../lib/api', () => ({
     ingestRepo: (repoUrl: string, forceReindex?: boolean) => mockIngestRepo(repoUrl, forceReindex),
     getConfig: vi.fn().mockResolvedValue({ current_repo: null, is_guest: false }),
     listRepos: () => mockListRepos(),
+    archiveRepo: vi.fn(),
+    restoreRepo: vi.fn(),
+}));
+
+vi.mock('../contexts/AuthContext', () => ({
+    useAuth: () => ({ isAuthenticated: true }),
+}));
+
+vi.mock('./toastContext', () => ({
+    useToast: () => ({ addToast: vi.fn() }),
 }));
 
 describe('RepositoryIngestion', () => {

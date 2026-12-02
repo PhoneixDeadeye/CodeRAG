@@ -1,19 +1,23 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Database, FileCode } from 'lucide-react';
 import { useIngestion } from '../hooks/useIngestion';
 import { AddRepositoryForm } from './ingestion/AddRepositoryForm';
 import { IngestionStatus } from './ingestion/IngestionStatus';
 import { RecentActivity } from './ingestion/RecentActivity';
+import { RepositoryVersions } from './ingestion/RepositoryVersions';
 
 export const RepositoryIngestion: React.FC = () => {
     const {
         repoUrl, setRepoUrl,
         currentJob,
         completedJobs,
+        repositories,
         isSubmitting,
         startIngestion,
+        manageRepository,
         getStepStatus
     } = useIngestion();
+    const [forceReindex, setForceReindex] = useState(false);
 
     return (
         <main className="flex-1 flex flex-col h-full relative min-w-0 bg-gradient-to-br from-background-dark via-[#0f1219] to-black overflow-hidden">
@@ -45,6 +49,8 @@ export const RepositoryIngestion: React.FC = () => {
                         repoUrl={repoUrl}
                         setRepoUrl={setRepoUrl}
                         onSubmit={startIngestion}
+                        forceReindex={forceReindex}
+                        setForceReindex={setForceReindex}
                         isSubmitting={isSubmitting}
                         hasActiveJob={!!currentJob}
                     />
@@ -57,6 +63,10 @@ export const RepositoryIngestion: React.FC = () => {
 
                     {/* Completed Jobs */}
                     <RecentActivity jobs={completedJobs} />
+                    <RepositoryVersions
+                        repositories={repositories}
+                        onManage={manageRepository}
+                    />
                 </div>
             </div>
         </main>

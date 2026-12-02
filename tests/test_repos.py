@@ -7,6 +7,41 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+async def _create_deletable_repo(db_session, tmp_path, *, status="ready"):
+    from app.core.database import ChatMessage, ChatSession, Repository, User
+
+    user_id = "test-user-id"
+    repo_id = "repo-delete-test"
+    root = tmp_path / "users" / user_id / "repos" / repo_id
+    source = root / "source"
+    source.mkdir(parents=True)
+    (source / "main.py").write_text("print('private')\n", encoding="utf-8")
+    (tmp_path / f"bm25_{repo_id}.json").write_text("{}", encoding="utf-8")
+
+    user = User(id=user_id, email="delete@example.com", hashed_password="hashed")
+    repo = Repository(
+        id=repo_id,
+        user_id=user_id,
+        name="delete-test",
+        url="https://github.com/example/delete-test",
+        local_path=str(source),
+        vector_collection_name=repo_id,
+        status=status,
+    )
+    session = ChatSession(
+        id="session-delete-test", user_id=user_id, repo_id=repo_id, name="private"
+    )
+    message = ChatMessage(
+        id="message-delete-test",
+        session_id=session.id,
+        role="assistant",
+        content="private source excerpt",
+    )
+    db_session.add_all([user, repo, session, message])
+    await db_session.commit()
+    return user_id, repo_id, root, tmp_path / f"bm25_{repo_id}.json"
+
+
 @pytest.mark.asyncio
 async def test_list_repos_empty(client: TestClient):
     """Test listing repos when none exist."""
@@ -118,3 +153,98 @@ async def test_delete_nonexistent_repo(client: TestClient):
     """Test deleting non-existent repo returns 404."""
     response = await client.delete("/api/v1/repos/nonexistent-id")
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_delete_repo_removes_all_owned_artifacts_and_transcripts(
+    client, db_session, tmp_path, monkeypatch
+):
+    from qdrant_client import QdrantClient, models
+    from sqlalchemy import select
+
+    from app.core.config import settings
+    from app.core.database import ChatMessage, ChatSession, Repository
+    from app.services import rag_engine
+
+    _, repo_id, root, sparse = await _create_deletable_repo(db_session, tmp_path)
+    vectors = QdrantClient(":memory:")
+    vectors.create_collection(
+        repo_id,
+        vectors_config=models.VectorParams(size=2, distance=models.Distance.COSINE),
+    )
+    monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(rag_engine, "get_qdrant_client", lambda: vectors)
+    monkeypatch.setattr(rag_engine, "clear_qa_chain_cache", lambda _name: None)
+
+    response = await client.delete(f"/api/v1/repos/{repo_id}")
+
+    assert response.status_code == 200
+    assert await db_session.get(Repository, repo_id) is None
+    assert (
+        await db_session.scalar(
+            select(ChatSession).where(ChatSession.repo_id == repo_id)
+        )
+        is None
+    )
+    assert (
+        await db_session.scalar(
+            select(ChatMessage).where(ChatMessage.session_id == "session-delete-test")
+        )
+        is None
+    )
+    assert not root.exists()
+    assert not sparse.exists()
+    assert not vectors.collection_exists(repo_id)
+
+
+@pytest.mark.asyncio
+async def test_delete_repo_refuses_active_ingestion_without_side_effects(
+    client, db_session, tmp_path, monkeypatch
+):
+    from app.core.config import settings
+    from app.core.database import Repository
+
+    _, repo_id, root, sparse = await _create_deletable_repo(
+        db_session, tmp_path, status="indexing"
+    )
+    monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path))
+
+    response = await client.delete(f"/api/v1/repos/{repo_id}")
+
+    assert response.status_code == 409
+    assert (await db_session.get(Repository, repo_id)).status == "indexing"
+    assert root.exists()
+    assert sparse.exists()
+
+
+@pytest.mark.asyncio
+async def test_delete_repo_records_partial_cleanup_for_safe_retry(
+    client, db_session, tmp_path, monkeypatch
+):
+    from qdrant_client import QdrantClient, models
+
+    from app.core.config import settings
+    from app.core.database import Repository
+    from app.services import rag_engine
+
+    _, repo_id, root, sparse = await _create_deletable_repo(db_session, tmp_path)
+    vectors = QdrantClient(":memory:")
+    vectors.create_collection(
+        repo_id,
+        vectors_config=models.VectorParams(size=2, distance=models.Distance.COSINE),
+    )
+    monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(rag_engine, "get_qdrant_client", lambda: vectors)
+    monkeypatch.setattr(rag_engine, "clear_qa_chain_cache", lambda _name: None)
+
+    def fail_delete(_collection):
+        raise ConnectionError("vector store unavailable")
+
+    monkeypatch.setattr(vectors, "delete_collection", fail_delete)
+    response = await client.delete(f"/api/v1/repos/{repo_id}")
+
+    assert response.status_code == 503
+    assert (await db_session.get(Repository, repo_id)).status == "delete_failed"
+    assert root.exists()
+    assert sparse.exists()
+    assert vectors.collection_exists(repo_id)

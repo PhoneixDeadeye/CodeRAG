@@ -1,24 +1,19 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Diff Analysis API', () => {
-    test('should analyze diff correctly', async ({ request }) => {
+    test('requires a verified guest or account identity before diff analysis', async ({ request }) => {
         const response = await request.post('/api/v1/diff/analyze', {
             data: {
                 file_path: 'test.py',
                 old_content: 'def hello():\n    print("Hello")',
                 new_content: 'def hello():\n    print("Hello World")',
-                skip_ai_explanation: true
-            }
+                skip_ai_explanation: true,
+            },
+            failOnStatusCode: false,
         });
 
-        expect(response.ok()).toBeTruthy();
+        expect(response.status()).toBe(401);
         const data = await response.json();
-
-        expect(data.file_path).toBe('test.py');
-        expect(data.hunks).toBeDefined();
-        expect(data.additions).toBe(1); // One line changed (del + add)
-        expect(data.deletions).toBe(1);
-        expect(data.summary).toBeDefined();
-        expect(data.ai_explanation).toBeNull();
+        expect(data.detail).toMatch(/guest session or sign in/i);
     });
 });

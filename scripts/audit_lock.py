@@ -1,4 +1,4 @@
-"""Materialize the Linux lock as package versions for advisory database lookups."""
+"""Materialize a pinned requirements lock for advisory database lookups."""
 
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -35,8 +35,13 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
+    parser.add_argument(
+        "--lock",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "requirements-linux.lock",
+        help="Pinned requirements file to audit (defaults to the Linux runtime lock)",
+    )
     args = parser.parse_args()
-    lock = Path(__file__).resolve().parents[1] / "requirements-linux.lock"
     args.destination.write_text(
-        "\n".join(audit_packages(lock)) + "\n", encoding="utf-8"
+        "\n".join(audit_packages(args.lock)) + "\n", encoding="utf-8"
     )

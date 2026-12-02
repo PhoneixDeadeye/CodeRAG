@@ -1,12 +1,18 @@
 # Diff Analysis Router - AI-Powered Code Diff Explanation
 # Provides intelligent analysis of code changes
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db, User, Repository
-from app.services.auth import get_current_user, get_optional_user
-from pydantic import BaseModel
+from app.services.auth import (
+    get_current_user,
+    get_guest_session_id,
+    get_optional_user,
+)
+from app.api.rate_limiter import enforce_chat_limit, reserve_provider_tokens
+from app.core.config import settings
+from pydantic import BaseModel, Field
 from typing import Optional, List
 import os
 import difflib
@@ -20,9 +26,9 @@ logger = logging.getLogger("CodeRAG.Diff")
 class DiffAnalysisRequest(BaseModel):
     """Request for AI-powered diff analysis."""
 
-    old_content: str
-    new_content: str
-    file_path: str
+    old_content: str = Field(max_length=5_000)
+    new_content: str = Field(max_length=5_000)
+    file_path: str = Field(min_length=1, max_length=256)
     repo_id: Optional[str] = None
     skip_ai_explanation: bool = False  # Skip AI for faster responses
 
@@ -207,8 +213,10 @@ Response (under 200 words):"""
 @router.post("/analyze", response_model=DiffAnalysisResponse)
 async def analyze_diff(
     request: DiffAnalysisRequest,
+    connection: Request,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
+    guest_session_id: Optional[str] = Depends(get_guest_session_id),
 ):
     """
     Analyze code differences with AI-powered explanation.
@@ -218,6 +226,23 @@ async def analyze_diff(
     - Line-by-line changes
     - AI-generated explanation of changes
     """
+    # Anonymous requests used to be able to invoke the model repeatedly. Bind
+    # every request to a verified account or server-issued guest identity and
+    # apply the same shared quota as chat before any generation work.
+    if user:
+        budget_principal = user.id
+        await enforce_chat_limit(user.organization_id or user.id)
+    elif guest_session_id:
+        client_host = connection.client.host if connection.client else "unknown"
+        budget_principal = f"guest:{guest_session_id}"
+        await enforce_chat_limit(f"guest-ip:{client_host}")
+        await enforce_chat_limit(f"guest:{guest_session_id}")
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Start a guest session or sign in before analyzing a diff.",
+        )
+
     # Compute structured diff
     hunks = compute_diff(request.old_content, request.new_content)
 
@@ -235,6 +260,14 @@ async def analyze_diff(
         and len(request.old_content) < 5000
         and len(request.new_content) < 5000
     ):
+        estimated_tokens = (
+            len(request.old_content.encode("utf-8"))
+            + len(request.new_content.encode("utf-8"))
+            + len(request.file_path.encode("utf-8"))
+            + 4_096
+            + settings.MAX_CHAT_OUTPUT_TOKENS
+        )
+        await reserve_provider_tokens(budget_principal, "chat", estimated_tokens)
         ai_explanation = await generate_ai_explanation(
             request.old_content, request.new_content, request.file_path
         )

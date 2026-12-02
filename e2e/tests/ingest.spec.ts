@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { dismissWelcomeTour } from './helpers';
 
 /**
  * Repository Ingestion E2E Tests
@@ -9,6 +10,7 @@ test.describe('Repository Ingestion', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
         await page.waitForLoadState('networkidle');
+        await dismissWelcomeTour(page);
     });
 
     test('should navigate to repositories page', async ({ page, isMobile }) => {
@@ -21,13 +23,13 @@ test.describe('Repository Ingestion', () => {
         }
 
         // Look for repos button in sidebar
-        const reposButton = page.getByRole('button', { name: /repos|repository/i });
+        const reposButton = page.getByRole('button', { name: /REPOSITORIES/i });
 
         await reposButton.waitFor({ state: 'visible' });
         await reposButton.click();
 
         // Should show repository ingestion UI
-        await expect(page.getByPlaceholder(/github|url|repository/i)).toBeVisible({ timeout: 5000 });
+        await expect(page.getByPlaceholder('https://github.com/organization/repository')).toBeVisible({ timeout: 5000 });
     });
 
 
@@ -40,11 +42,11 @@ test.describe('Repository Ingestion', () => {
             }
         }
 
-        const reposButton = page.getByRole('button', { name: /repos|repository/i });
+        const reposButton = page.getByRole('button', { name: /REPOSITORIES/i });
         await reposButton.click();
 
         // URL input should be present
-        const urlInput = page.getByPlaceholder(/github|url|repository|https/i);
+        const urlInput = page.getByPlaceholder('https://github.com/organization/repository');
         await expect(urlInput).toBeVisible({ timeout: 5000 });
     });
 
@@ -57,17 +59,17 @@ test.describe('Repository Ingestion', () => {
             }
         }
 
-        const reposButton = page.getByRole('button', { name: /repos|repository/i });
+        const reposButton = page.getByRole('button', { name: /REPOSITORIES/i });
         await reposButton.click();
 
-        const urlInput = page.getByPlaceholder(/github|url|repository|https/i);
+        const urlInput = page.getByPlaceholder('https://github.com/organization/repository');
         await expect(urlInput).toBeVisible();
 
         // Enter invalid URL
         await urlInput.fill('not-a-valid-url');
 
         // Try to submit
-        const submitButton = page.getByRole('button', { name: /start ingestion/i });
+        const submitButton = page.getByRole('button', { name: /Start Ingestion/i });
         if (await submitButton.isVisible()) {
             await submitButton.click();
 
@@ -87,18 +89,15 @@ test.describe('Repository Ingestion', () => {
             if (await menuButton.isVisible()) await menuButton.click();
         }
 
-        const reposButton = page.getByRole('button', { name: /repos|repository/i });
+        const reposButton = page.getByRole('button', { name: /REPOSITORIES/i });
         await reposButton.click();
 
         // Wait for repos list to load
         await page.waitForTimeout(2000);
 
-        // Should show repos list or empty state
-        const reposList = page.locator('[data-testid="repos-list"], .repos-list, .grid');
-        const emptyState = page.getByText(/no repos|no repositories|ingest your first/i);
-
-        // One should be visible or exist
-        await expect(page.locator('main')).toBeVisible();
+        // The page presents the repository form even when the account is empty.
+        await expect(page.getByRole('heading', { name: 'Repository Ingestion' })).toBeVisible();
+        await expect(page.getByPlaceholder('https://github.com/organization/repository')).toBeVisible();
     });
 
 });

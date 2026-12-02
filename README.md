@@ -2,19 +2,19 @@
 
 > **Chat with your codebase.** CodeRAG ingests Git repositories, understands code structure, and answers engineering questions with a hybrid RAG pipeline and configurable Gemini, OpenAI, or Anthropic models.
 
-![CodeRAG Demo Placeholder](https://via.placeholder.com/800x400?text=CodeRAG+Dashboard+Preview)
+> **Release status:** public deployment is still on hold. See [the release plan](./PLAN.md) and [current verification report](./REPORT.md) before treating any feature list here as launch evidence.
 
 ## 🚀 Key Features
 
 -   **🧠 Semantic Understanding**: Uses provider-backed embeddings and hybrid retrieval to understand the *intent* of your code.
--   **⚡ 1M+ Token Context**: Powered by **Gemini 2.0 Flash Lite**, capable of analyzing massive files and dependency chains.
+-   **🔎 Hybrid Code Search**: Combines BM25 text retrieval, Qdrant vectors, and optional reranking over bounded repository checkouts.
 -   **🔄 Code Diff Analysis**: AI-powered explanation of code changes between git revisions.
 -   **📊 RAG Evaluation**: Built-in pipeline to measure faithfulness and relevance of answers.
 -   **📈 Observability**: Prometheus metrics for monitoring LLM latency and ingestion jobs.
 -   **🕸️ Smart Ingestion**:
     -   Ignores noise (`node_modules`, `lockfiles`).
     -   Respects language syntax (Python, JS, TS, Go, Rust) via Tree-sitter.
-    -   Background job processing for large repositories.
+    -   Background job processing for repository checkouts up to the configured size and file-count limits.
 -   **💻 Modern Stack**: FastAPI (Async), React + Tailwind, Playwright E2E Tests.
 
 ---
@@ -37,7 +37,7 @@ graph LR
     subgraph RAG Loop
         API -->|Query| Retriever[Hybrid Retriever (BM25 + Vector)]
         Retriever -->|Re-rank| CrossEncoder[Cross-Encoder]
-        CrossEncoder -->|Context| LLM[Gemini 2.0 Flash Lite]
+        CrossEncoder -->|Context| LLM[Configured Chat Model]
         LLM -->|Answer + Sources| API
     end
 ```
@@ -46,7 +46,7 @@ graph LR
 
 -   **Frontend**: React (Vite), TypeScript, Tailwind CSS, Lucide Icons.
 -   **Backend**: Python, FastAPI, Uvicorn, SQLAlchemy (Async).
--   **AI/ML**: LangChain, Google Generative AI (Gemini 2.0), Qdrant, Sentence Transformers.
+-   **AI/ML**: LangChain, configurable chat models, Google embeddings, Qdrant, Sentence Transformers.
 -   **Tools**: GitPython, Tree-sitter, Playwright (E2E), Prometheus.
 
 
@@ -55,58 +55,57 @@ graph LR
 ## ⚡ Quick Start
 
 ### Prerequisites
--   Node.js (v18+)
--   Python (v3.10+)
--   A [Google AI Studio API Key](https://aistudio.google.com/app/apikey)
+- Docker Engine and Docker Compose v2 for the complete local service stack
+-   Node.js 22 (the version used by CI)
+-   Python 3.11 (runtime and development locks target CPython 3.11)
+-   A [Google AI Studio API Key](https://aistudio.google.com/app/apikey) only when testing live Gemini calls
 
-### 1. Configuration
-Create a local environment file from the example:
+### 1. Configure a no-cost local run
+Copy `.env.example` to `.env` (`Copy-Item .env.example .env` in PowerShell or `cp .env.example .env` in Bash). Set the local provider values below:
 ```bash
-cp .env.example .env
+DEFAULT_LLM_PROVIDER=fake
+CHAT_MODEL=deterministic-chat-v1
+ALLOW_FAKE_PROVIDER=true
+ENABLE_RERANKER=false
+GOOGLE_API_KEY=
+SECRET_KEY=replace_with_a_random_value_at_least_32_characters_long
+POSTGRES_PASSWORD=local_development_only_change_me
 ```
 
-Edit `.env` and ensure your Google API Key is set:
+Start PostgreSQL, Redis, Qdrant, the API, worker, and frontend together:
 ```bash
-# Required: generate a real 32+ character value
-GOOGLE_API_KEY=your_google_api_key_here
-SECRET_KEY=generate_a_real_32_plus_character_secret
-CORS_ORIGINS=http://localhost:5173,http://localhost:3000
-CHAT_RATE_LIMIT=50
-INGEST_RATE_LIMIT=5
+docker compose --env-file .env up --build -d
+docker compose --env-file .env ps
 ```
 
-### 2. Backend Setup
-Install Python dependencies and start the server:
-```bash
-# Create virtual environment (recommended)
-python -m venv venv
+Open `http://localhost:5173`, register or choose guest mode, ingest a small public repository, and try a question. Fake mode makes no paid provider calls and returns a fixed smoke-test response; it verifies the application flow, not answer quality. For live Gemini, set `DEFAULT_LLM_PROVIDER=gemini` and a valid `GOOGLE_API_KEY`. Token reservations are estimates, not a dollar-spend guarantee; keep provider-side spending limits in place.
 
-# Activate virtual environment
-# On Windows:
-venv\Scripts\activate
-# On Linux/Mac:
-source venv/bin/activate
+### 2. Run backend development tools
+To run the API directly on your host instead of in Compose, PostgreSQL, Redis, and Qdrant must already be running and the service URLs in `.env` must point to them. Create and activate a Python 3.11 virtual environment, then install the lock for your platform.
 
-# Install the Python 3.11 development lock for your platform
-# Windows x86-64
+Windows x86-64 PowerShell:
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install --require-hashes -r requirements-win-dev.lock
-# Linux x86-64
-python -m pip install --require-hashes -r requirements-linux-dev.lock
-# Other platforms can resolve the development manifest with pip install -r requirements-dev.in.
-
-# Start the API server
-uvicorn app.api.main:app --reload --host 0.0.0.0 --port 8000
 ```
-*Server will start at `http://localhost:8000`*
-*API documentation available at `http://localhost:8000/docs`*
+
+Linux x86-64:
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --require-hashes -r requirements-linux-dev.lock
+```
+
+Start the API with `uvicorn app.api.main:app --reload --host 0.0.0.0 --port 8000`. The API docs are at `http://localhost:8000/docs`.
 
 ### 3. Frontend Setup
 Open a new terminal, navigate to the frontend folder, and start the UI:
 ```bash
 cd frontend
 
-# Install Node modules
-npm install
+# Install the pinned Node dependency tree
+npm ci
 
 # Start the dev server
 npm run dev
@@ -121,9 +120,9 @@ npm run dev
 
 ---
 
-## 🐳 Docker Deployment
+## 🐳 Docker Compose
 
-For production deployment using Docker:
+The Compose stack is the recommended way to run the full application locally. Public deployment remains on hold until the gates in [PLAN.md](./PLAN.md) have evidence; follow [DEPLOYMENT.md](./DEPLOYMENT.md) only after that review.
 
 ```bash
 # Configure .env first, then start the complete stack
@@ -143,22 +142,34 @@ See [DEPLOYMENT.md](./DEPLOYMENT.md) for complete production deployment guide.
 Run the backend test suite with pytest:
 ```bash
 # From the project root
-pytest -v
+python -m pytest -q --tb=short
 ```
 
-### E2E Tests (Playwright)
-Run the full comprehensive test suite:
-```bash
-# Install browsers first
-npx playwright install
+### Frontend Tests
 
-# Run all E2E tests
+From `frontend/`, run the component tests, lint, and production build:
+
+```bash
+npm test -- --run
+npm run lint
+npm run build
+```
+
+### Browser E2E Tests (Playwright)
+
+The CI workflow boots the production Compose stack with the deterministic fake
+provider, installs the browsers, and runs the browser suite. A local run needs
+the same full stack and Playwright browsers:
+
+```bash
+npm ci
+npx playwright install
 npm test
 ```
 
-### Test Coverage
-- **E2E**: Covers Auth, Multi-Repo Chat, Ingestion, and Diff Analysis workflows.
-- **Backend Unit**: API endpoints, RAG Engine, Job Worker.
+On Linux, use `npx playwright install --with-deps` to install required system
+libraries as well. See [CONTRIBUTING.md](./CONTRIBUTING.md) for the offline
+backend test configuration.
 
 
 ---
@@ -234,7 +245,11 @@ CodeRAG/
 ```
 
 ## 📄 License
-[MIT](https://choosealicense.com/licenses/mit/)
+[MIT](./LICENSE)
+
+## 🔐 Security
+
+Report vulnerabilities privately using the process in [SECURITY.md](./SECURITY.md).
 
 ---
 
@@ -248,8 +263,8 @@ CodeRAG/
 
 ## ✨ Features & Highlights
 
-### Production Ready
-- ✅ Fully implemented RAG pipeline with hybrid retrieval (BM25 + FAISS)
+### Implemented Features
+- ✅ Hybrid retrieval with BM25, Qdrant vector search, and optional reranking
 - ✅ Background job processing for repository ingestion
 - ✅ JWT authentication with guest mode support
 - ✅ Rate limiting and security hardening
@@ -275,7 +290,7 @@ CodeRAG/
 - Database connection pooling (production)
 - Frontend code splitting and lazy loading
 - GZip compression for API responses
-- Efficient vector store with FAISS
+- Qdrant vector persistence
 - LRU cache eviction for memory management
 
 ### Security Features
@@ -331,7 +346,7 @@ Built with:
 - [FastAPI](https://fastapi.tiangolo.com/) - Modern Python web framework
 - [LangChain](https://python.langchain.com/) - LLM application framework
 - [Google Gemini](https://ai.google.dev/) - State-of-the-art LLM
-- [FAISS](https://github.com/facebookresearch/faiss) - Efficient similarity search
+- [Qdrant](https://qdrant.tech/) - Vector search and persistence
 - [React](https://react.dev/) - UI library
 - [Tailwind CSS](https://tailwindcss.com/) - Utility-first CSS
 

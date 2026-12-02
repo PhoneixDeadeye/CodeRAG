@@ -8,6 +8,7 @@ x-app-environment: &app-environment
   TRUSTED_HOSTS: ${TRUSTED_HOSTS:-localhost,127.0.0.1}
   CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
   DISTRIBUTED_RATE_LIMITING: ${DISTRIBUTED_RATE_LIMITING:-true}
+  LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10}
   GIT_HOST_ALLOWLIST: ${GIT_HOST_ALLOWLIST:-github.com,www.github.com}
   GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}

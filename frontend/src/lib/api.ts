@@ -135,11 +135,12 @@ export interface FileContentResponse {
 export interface Repository {
     id: string;
     url: string;
+    source_revision?: string | null;
     name: string;
     chunk_count: number;
     created_at: string;
     updated_at: string;
-    status: 'pending' | 'cloning' | 'indexing' | 'ready' | 'failed' | 're-indexing';
+    status: 'pending' | 'queued' | 'extracting' | 'cloning' | 'indexing' | 'ready' | 'archived' | 'failed' | 'delete_failed' | 'deleting';
 }
 
 export interface ReposResponse {
@@ -211,7 +212,7 @@ export const sendChatMessage = async (query: string, sessionId?: string, repoId?
 // --- SSE Streaming Chat ---
 export interface StreamCallbacks {
     onToken: (token: string) => void;
-    onSources: (sources: any[]) => void;
+    onSources: (sources: SourceDocument[]) => void;
     onSessionId: (sessionId: string) => void;
     onDone: () => void;
     onError: (error: string) => void;
@@ -221,7 +222,8 @@ export const streamChatMessage = async (
     query: string,
     callbacks: StreamCallbacks,
     sessionId?: string,
-    repoId?: string
+    repoId?: string,
+    signal?: AbortSignal,
 ): Promise<void> => {
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -238,6 +240,7 @@ export const streamChatMessage = async (
     const response = await fetch(`${apiOrigin}/api/v1/chat/stream`, {
         method: 'POST',
         headers,
+        signal,
         body: JSON.stringify({
             query,
             repo_id: repoId,
@@ -345,6 +348,16 @@ export const deleteRepo = async (repoId: string) => {
     return response.data;
 };
 
+export const archiveRepo = async (repoId: string) => {
+    const response = await api.post(`/repos/${repoId}/archive`);
+    return response.data;
+};
+
+export const restoreRepo = async (repoId: string) => {
+    const response = await api.post(`/repos/${repoId}/restore`);
+    return response.data;
+};
+
 // Sessions API
 export const listSessions = async (): Promise<{ sessions: ChatSession[] }> => {
     const response = await api.get('/sessions');
@@ -432,7 +445,8 @@ export interface SearchResponse {
 export const globalSearch = async (
     query: string,
     isRegex: boolean = false,
-    caseSensitive: boolean = false
+    caseSensitive: boolean = false,
+    signal?: AbortSignal,
 ): Promise<SearchResponse> => {
 
 
@@ -440,7 +454,7 @@ export const globalSearch = async (
         query,
         is_regex: isRegex,
         case_sensitive: caseSensitive
-    });
+    }, { signal });
     return response.data;
 };
 

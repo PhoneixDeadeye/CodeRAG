@@ -65,6 +65,32 @@ async def test_guest_credential_required_for_ingestion(client):
 
 
 @pytest.mark.asyncio
+async def test_queue_failure_leaves_durable_pending_ingestion(client, db_session):
+    from sqlalchemy import select
+
+    from app.core.database import Repository
+
+    guest = await client.post("/api/v1/guest/sessions")
+
+    def unavailable(*_args, **_kwargs):
+        raise ConnectionError("test broker unavailable")
+
+    with patch(
+        "app.api.routers.repos._start_background_ingestion", side_effect=unavailable
+    ):
+        response = await client.post(
+            "/api/v1/ingest",
+            headers={"X-Guest-Session-ID": guest.json()["token"]},
+            json={"repo_url": "https://github.com/example/repo"},
+        )
+
+    assert response.status_code == 200
+    repo = await db_session.scalar(select(Repository))
+    assert repo is not None
+    assert repo.status == "pending"
+
+
+@pytest.mark.asyncio
 async def test_owner_constraint_requires_one_principal(db_session):
     db_session.add(Repository(name="Unowned"))
     with pytest.raises(IntegrityError):

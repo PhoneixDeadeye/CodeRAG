@@ -180,6 +180,8 @@ class Repository(Base):
     name = Column(String)
     url = Column(String)
     local_path = Column(String)  # Path to cloned repo
+    # Immutable source revision used to build the current vector index.
+    source_revision = Column(String(64), nullable=True, index=True)
     vector_collection_name = Column(
         String
     )  # Qdrant collection name (formerly vector_db_path)
@@ -187,7 +189,7 @@ class Repository(Base):
     github_token_id = Column(String, ForeignKey("github_tokens.id"), nullable=True)
     status = Column(
         String, default="pending", index=True
-    )  # pending, cloning, indexing, ready, failed
+    )  # pending/queued, cloning/indexing, ready, archived, failed or cleanup state
     created_at = Column(
         UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc), index=True
     )
@@ -419,26 +421,47 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             await session.close()
 
 
+async def recover_stale_repositories(session, *, now=None) -> tuple[int, int]:
+    """Requeue one stale worker loss; fail jobs that remain stuck after recovery."""
+    from sqlalchemy import update
+
+    now = now or datetime.now(timezone.utc)
+    stale_before = now - timedelta(days=1)
+    retry_deadline = now - timedelta(days=2)
+    active_states = ["cloning", "indexing"]
+
+    requeued = await session.execute(
+        update(Repository)
+        .where(
+            Repository.status.in_(active_states),
+            Repository.updated_at < stale_before,
+            Repository.created_at >= retry_deadline,
+        )
+        .values(status="pending", updated_at=now)
+    )
+    failed = await session.execute(
+        update(Repository)
+        .where(
+            Repository.status.in_(active_states),
+            Repository.updated_at < stale_before,
+            Repository.created_at < retry_deadline,
+        )
+        .values(status="failed", updated_at=now)
+    )
+    await session.commit()
+    return requeued.rowcount or 0, failed.rowcount or 0
+
+
 async def recover_stale_repos_async():
-    """Reset stale repo statuses."""
+    """Requeue stale worker losses once, then fail jobs still stuck a day later."""
     async with AsyncSessionLocal() as session:
         try:
-            # Do not fail active Celery jobs during a rolling API restart. Only
-            # recover work that has had no status update for a full day.
-            from sqlalchemy import update
-
-            stale_before = datetime.now(timezone.utc) - timedelta(days=1)
-
-            stmt = (
-                update(Repository)
-                .where(
-                    Repository.status.in_(["cloning", "indexing"]),
-                    Repository.updated_at < stale_before,
-                )
-                .values(status="failed")
+            requeued, failed = await recover_stale_repositories(session)
+            logger.info(
+                "Recovered stale repositories: requeued=%s failed=%s",
+                requeued,
+                failed,
             )
-            await session.execute(stmt)
-            await session.commit()
-            logger.info("Recovered stale repositories.")
         except Exception as e:
-            logger.error(f"Error recovering stale repos: {e}")
+            logger.error("Error recovering stale repos: %s", type(e).__name__)
+            await session.rollback()

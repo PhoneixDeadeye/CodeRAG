@@ -28,9 +28,12 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({ className = 
 
     // Initial check and periodic refresh
     useEffect(() => {
-        checkStatus();
-        const interval = setInterval(checkStatus, 60000); // Check every minute
-        return () => clearInterval(interval);
+        const initialCheck = window.setTimeout(() => void checkStatus(), 0);
+        const interval = window.setInterval(() => void checkStatus(), 60000); // Check every minute
+        return () => {
+            window.clearTimeout(initialCheck);
+            window.clearInterval(interval);
+        };
     }, [checkStatus]);
 
     const getStatusColor = (status: string) => {

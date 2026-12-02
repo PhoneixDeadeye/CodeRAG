@@ -6,7 +6,7 @@ import re
 from typing import Annotated
 from pydantic_settings import BaseSettings, SettingsConfigDict, NoDecode
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from typing import List, Dict, Optional
 
@@ -100,6 +100,23 @@ class Settings(BaseSettings):
             raise ValueError(
                 "Set CHAT_MODEL to a model available on the selected provider"
             )
+        if self.GLOBAL_DAILY_CHAT_TOKENS < self.TENANT_DAILY_CHAT_TOKENS:
+            raise ValueError(
+                "GLOBAL_DAILY_CHAT_TOKENS must be at least TENANT_DAILY_CHAT_TOKENS"
+            )
+        if self.GLOBAL_DAILY_EMBEDDING_TOKENS < self.TENANT_DAILY_EMBEDDING_TOKENS:
+            raise ValueError(
+                "GLOBAL_DAILY_EMBEDDING_TOKENS must be at least TENANT_DAILY_EMBEDDING_TOKENS"
+            )
+        worst_case_embedding_reservation = (
+            self.MAX_REPO_EMBEDDING_TOKENS
+            * self.MAX_PROVIDER_ATTEMPTS
+            * (self.MAX_INGESTION_TASK_RETRIES + 1)
+        )
+        if self.TENANT_DAILY_EMBEDDING_TOKENS < worst_case_embedding_reservation:
+            raise ValueError(
+                "TENANT_DAILY_EMBEDDING_TOKENS must cover a repository's worst-case retry reservation"
+            )
         if self.ENV != "production":
             return self
 
@@ -138,6 +155,8 @@ class Settings(BaseSettings):
             )
         if not self.ENABLE_HSTS:
             raise ValueError("ENABLE_HSTS must be true in production")
+        if not self.DISTRIBUTED_RATE_LIMITING:
+            raise ValueError("DISTRIBUTED_RATE_LIMITING must be true in production")
         if is_placeholder(self.SECRET_KEY):
             raise ValueError(
                 "SECRET_KEY must be a generated, non-placeholder value in production"
@@ -186,6 +205,28 @@ class Settings(BaseSettings):
     # Limits
     MAX_FILE_SIZE: int = 10 * 1024 * 1024  # 10MB
     MAX_DEP_FILE_SIZE: int = 2 * 1024 * 1024  # 2MB
+    # Bounds source ingestion before parsing, embedding, or vector writes.
+    MAX_REPO_CHECKOUT_BYTES: Annotated[int, Field(ge=1_048_576, le=1_073_741_824)] = (
+        64 * 1024 * 1024
+    )
+    MAX_REPO_CHECKOUT_ENTRIES: Annotated[int, Field(ge=100, le=100_000)] = 10_000
+    MAX_REPOS_PER_CHAT: Annotated[int, Field(ge=1, le=25)] = 5
+    MAX_CHAT_OUTPUT_TOKENS: Annotated[int, Field(ge=64, le=8_192)] = 1_024
+    # Provider SDK retries are disabled; these bounded application attempts are
+    # included in token reservations so an outage cannot multiply spend unseen.
+    MAX_PROVIDER_ATTEMPTS: Annotated[int, Field(ge=1, le=5)] = 3
+    MAX_INGESTION_TASK_RETRIES: Annotated[int, Field(ge=0, le=5)] = 3
+    MAX_REPO_EMBEDDING_TOKENS: Annotated[int, Field(ge=1_000, le=5_000_000)] = 250_000
+    TENANT_DAILY_CHAT_TOKENS: Annotated[int, Field(ge=1_000, le=100_000_000)] = 500_000
+    GLOBAL_DAILY_CHAT_TOKENS: Annotated[int, Field(ge=10_000, le=1_000_000_000)] = (
+        5_000_000
+    )
+    TENANT_DAILY_EMBEDDING_TOKENS: Annotated[int, Field(ge=1_000, le=1_000_000_000)] = (
+        10_000_000
+    )
+    GLOBAL_DAILY_EMBEDDING_TOKENS: Annotated[
+        int, Field(ge=10_000, le=1_000_000_000)
+    ] = 100_000_000
     DISTRIBUTED_RATE_LIMITING: bool = True
 
     # Model configuration

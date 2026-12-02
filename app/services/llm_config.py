@@ -5,6 +5,8 @@ import time
 from enum import Enum
 
 import httpx
+from google.genai import Client
+from google.genai.types import HttpOptions, HttpRetryOptions
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models.fake import FakeListLLM
 from langchain_google_genai import GoogleGenerativeAI, GoogleGenerativeAIEmbeddings
@@ -61,7 +63,10 @@ def get_llm_client(
             model=model,
             temperature=temperature,
             google_api_key=key,
-            max_output_tokens=1024,
+            max_output_tokens=settings.MAX_CHAT_OUTPUT_TOKENS,
+            # One SDK request per application attempt; the shared retry wrapper
+            # in rag_engine owns bounded retries covered by token reservations.
+            max_retries=1,
         )
     if provider == LLMProvider.OPENAI:
         from langchain_openai import ChatOpenAI
@@ -70,6 +75,8 @@ def get_llm_client(
             model=model,
             temperature=temperature,
             api_key=api_key or settings.OPENAI_API_KEY,
+            max_tokens=settings.MAX_CHAT_OUTPUT_TOKENS,
+            max_retries=0,
         )
     if provider == LLMProvider.ANTHROPIC:
         from langchain_anthropic import ChatAnthropic
@@ -78,11 +85,16 @@ def get_llm_client(
             model=model,
             temperature=temperature,
             api_key=api_key or settings.ANTHROPIC_API_KEY,
+            max_tokens=settings.MAX_CHAT_OUTPUT_TOKENS,
+            max_retries=0,
         )
     from langchain_community.llms import Ollama
 
     return Ollama(
-        model=model, temperature=temperature, base_url=settings.OLLAMA_BASE_URL
+        model=model,
+        temperature=temperature,
+        base_url=settings.OLLAMA_BASE_URL,
+        num_predict=settings.MAX_CHAT_OUTPUT_TOKENS,
     )
 
 
@@ -98,10 +110,20 @@ def get_embedding_client(provider=None, *, api_key=None):
     key = api_key or settings.GOOGLE_API_KEY
     if not key:
         raise ValueError("Configure GOOGLE_API_KEY for embeddings.")
-    return GoogleGenerativeAIEmbeddings(
+    embeddings = GoogleGenerativeAIEmbeddings(
         model="models/" + settings.EMBEDDING_MODEL.removeprefix("models/"),
         google_api_key=key,
     )
+    # langchain-google-genai currently constructs its own Google GenAI Client
+    # with the SDK's default retries. Replace that client using the SDK's public
+    # configuration so application retries remain the single bounded retry
+    # layer accounted for by our reservations.
+    embeddings.client.close()
+    embeddings.client = Client(
+        api_key=key,
+        http_options=HttpOptions(retry_options=HttpRetryOptions(attempts=1)),
+    )
+    return embeddings
 
 
 _health_cache = {}

@@ -31,12 +31,27 @@ CHAT_MODEL=gemini-3.5-flash-lite
 EMBEDDING_MODEL=gemini-embedding-001
 JUDGE_MODEL=gemini-3.5-flash-lite
 GOOGLE_API_KEY=replace_with_a_real_google_key
+CHAT_RATE_LIMIT=10
+INGEST_RATE_LIMIT=5
+MAX_REPOS_PER_CHAT=5
+MAX_REPO_CHECKOUT_BYTES=67108864
+MAX_REPO_CHECKOUT_ENTRIES=10000
+MAX_CHAT_OUTPUT_TOKENS=1024
+MAX_REPO_EMBEDDING_TOKENS=250000
+MAX_PROVIDER_ATTEMPTS=3
+MAX_INGESTION_TASK_RETRIES=3
+TENANT_DAILY_CHAT_TOKENS=500000
+GLOBAL_DAILY_CHAT_TOKENS=5000000
+TENANT_DAILY_EMBEDDING_TOKENS=10000000
+GLOBAL_DAILY_EMBEDDING_TOKENS=100000000
 
 # Leave both blank when GitHub OAuth is not used.
 GITHUB_CLIENT_ID=
 GITHUB_CLIENT_SECRET=
 GITHUB_REDIRECT_URI=https://app.example.com/api/v1/auth/github/callback
 ```
+
+The daily token settings are conservative estimated reservations per account/guest plus a global ceiling. They are not a dollar-spend guarantee; set provider-side spending limits and tune these values to the selected model's pricing.
 
 Generate secrets without punctuation that would need URL encoding in a database URL:
 

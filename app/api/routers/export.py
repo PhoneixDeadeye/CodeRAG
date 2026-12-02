@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 from html import escape
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 from app.core.database import get_db, User, ChatSession, ChatMessage
 from app.services.auth import get_current_user
 from datetime import datetime, timezone
@@ -16,6 +16,57 @@ import json
 
 router = APIRouter(prefix="/api/v1/export", tags=["export"])
 logger = logging.getLogger("CodeRAG.Export")
+
+
+def _safe_github_citation(source: dict) -> tuple[str, str] | None:
+    """Return a safe external citation URL and display label, if available."""
+    link = source.get("github_link")
+    if not isinstance(link, str):
+        return None
+    try:
+        parsed = urlsplit(link)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname != "github.com"
+            or parsed.username
+            or parsed.password
+            or parsed.port not in (None, 443)
+            or parsed.query
+        ):
+            return None
+    except ValueError:
+        return None
+    parts = [unquote(part) for part in parsed.path.strip("/").split("/")]
+    if (
+        len(parts) < 5
+        or parts[2] != "blob"
+        or not re.fullmatch(r"[A-Za-z0-9_.-]+", parts[0])
+        or not re.fullmatch(r"[A-Za-z0-9_.-]+", parts[1])
+        or not re.fullmatch(r"[0-9a-fA-F]{40}", parts[3])
+        or any(part in {"", ".", ".."} for part in parts[4:])
+        or (
+            parsed.fragment
+            and not re.fullmatch(r"L[1-9][0-9]*(?:-L[1-9][0-9]*)?", parsed.fragment)
+        )
+    ):
+        return None
+    safe_link = (
+        "https://github.com/"
+        + "/".join(quote(part, safe="") for part in parts[:4])
+        + "/"
+        + "/".join(quote(part, safe="") for part in parts[4:])
+        + (f"#{parsed.fragment}" if parsed.fragment else "")
+    )
+    metadata = source.get("metadata")
+    path = metadata.get("source") if isinstance(metadata, dict) else None
+    label = path if isinstance(path, str) and path else "Source"
+    return safe_link, label
+
+
+def _markdown_label(value: str) -> str:
+    """Escape user or repository-controlled text used as a Markdown label."""
+    normalized = value.replace("\r", " ").replace("\n", " ")
+    return re.sub(r"([\\`*_{}\[\]()#+.!|<>~])", r"\\\1", normalized)
 
 
 def attachment_headers(session: ChatSession, extension: str) -> dict[str, str]:
@@ -59,6 +110,18 @@ def generate_markdown(session: ChatSession, messages: list) -> str:
                 "",
             ]
         )
+        citations = [
+            _safe_github_citation(source)
+            for source in (msg.sources or [])
+            if isinstance(source, dict)
+        ]
+        citations = [citation for citation in citations if citation]
+        if citations:
+            lines.append("Sources:")
+            for link, label in citations:
+                safe_label = _markdown_label(label)
+                lines.append(f"- [{safe_label}]({link})")
+            lines.append("")
 
     lines.extend(
         [
@@ -168,10 +231,28 @@ def generate_html_for_pdf(session: ChatSession, messages: list) -> str:
         # Convert line breaks
         content = content.replace("\n", "<br>")
 
+        citations = [
+            citation
+            for source in (msg.sources or [])
+            if isinstance(source, dict)
+            for citation in [_safe_github_citation(source)]
+            if citation
+        ]
+        citations_html = ""
+        if citations:
+            items = "".join(
+                '<li><a rel="noopener noreferrer" href="{}">{}</a></li>'.format(
+                    escape(link, quote=True), escape(label)
+                )
+                for link, label in citations
+            )
+            citations_html = f'<ul class="sources">{items}</ul>'
+
         html += f"""
     <div class="message {role_class}">
         <div class="role">{role_icon} <span style="color: #999; font-weight: normal;">{timestamp}</span></div>
         <div class="content">{content}</div>
+        {citations_html}
     </div>
 """
 
@@ -322,6 +403,7 @@ async def export_session_json(
                 "id": msg.id,
                 "role": msg.role,
                 "content": msg.content,
+                "sources": msg.sources,
                 "created_at": msg.created_at.isoformat() if msg.created_at else None,
             }
             for msg in messages

@@ -5,6 +5,7 @@ import {
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Area, AreaChart, Line,
 } from 'recharts'
 import axios from 'axios'
+import { getApiErrorMessage } from '../lib/errors'
 
 const API = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || ''
 
@@ -81,27 +82,40 @@ export default function AdminDashboard() {
   const [userSearch, setUserSearch] = useState('')
   const [selectedRole, setSelectedRole] = useState<string>('')
 
-  const token = localStorage.getItem('token')
+  const token = (() => {
+    try {
+      return window.localStorage.getItem('token')
+    } catch {
+      return null
+    }
+  })()
 
-  const fetchData = useCallback(async () => {
-    setError(null)
+  const fetchData = useCallback(async (signal: AbortSignal) => {
     try {
       const headers = { Authorization: `Bearer ${token}` }
+      const requestConfig = { headers, signal }
       const [overviewRes, usageRes, usersRes] = await Promise.all([
-        axios.get(`${API}/api/v1/admin/analytics/overview`, { headers }),
-        axios.get(`${API}/api/v1/admin/analytics/usage?period=${period}`, { headers }),
-        axios.get(`${API}/api/v1/admin/users?limit=50`, { headers }),
+        axios.get(`${API}/api/v1/admin/analytics/overview`, requestConfig),
+        axios.get(`${API}/api/v1/admin/analytics/usage?period=${period}`, requestConfig),
+        axios.get(`${API}/api/v1/admin/users?limit=50`, requestConfig),
       ])
+      if (signal.aborted) return
       setOverview(overviewRes.data)
       setUsage(usageRes.data)
       setUsers(usersRes.data.users || [])
-    } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to load analytics')
+      setError(null)
+    } catch (err: unknown) {
+      if (!signal.aborted) setError(getApiErrorMessage(err, 'Failed to load analytics'))
     }
   }, [period, token])
 
   useEffect(() => {
-    fetchData()
+    const controller = new AbortController()
+    const initialFetch = window.setTimeout(() => void fetchData(controller.signal), 0)
+    return () => {
+      window.clearTimeout(initialFetch)
+      controller.abort()
+    }
   }, [fetchData])
 
   const filteredUsers = useMemo(() => {
@@ -129,8 +143,8 @@ export default function AdminDashboard() {
         { headers: { Authorization: `Bearer ${token}` } }
       )
       setUsers(prev => prev.map(u => u.id === userId ? { ...u, organization_role: newRole } : u))
-    } catch (err: any) {
-      alert(err.response?.data?.detail || 'Failed to update role')
+    } catch (err: unknown) {
+      alert(getApiErrorMessage(err, 'Failed to update role'))
     }
   }
 

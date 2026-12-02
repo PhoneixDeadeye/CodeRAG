@@ -1,6 +1,7 @@
 import { useRef, useMemo } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
+import { seededRandom } from '../../lib/seededRandom'
 
 function FloatingGrid() {
   const mesh = useRef<THREE.Mesh>(null)
@@ -35,9 +36,9 @@ function AmbientParticles() {
     const pos = new Float32Array(count * 3)
     for (let i = 0; i < count; i++) {
       const i3 = i * 3
-      pos[i3] = (Math.random() - 0.5) * 30
-      pos[i3 + 1] = (Math.random() - 0.5) * 15
-      pos[i3 + 2] = (Math.random() - 0.5) * 15
+      pos[i3] = (seededRandom(i * 3) - 0.5) * 30
+      pos[i3 + 1] = (seededRandom(i * 3 + 1) - 0.5) * 15
+      pos[i3 + 2] = (seededRandom(i * 3 + 2) - 0.5) * 15
     }
     return pos
   }, [])

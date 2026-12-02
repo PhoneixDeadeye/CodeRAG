@@ -6,25 +6,30 @@ export interface Repository {
     url: string;
     name: string;
     indexed_at: string;
+    source_revision?: string | null;
+    status: string;
 }
 
 interface RepoSwitcherProps {
     repositories: Repository[];
-    selectedRepoUrl: string;
-    onRepoChange: (url: string) => void;
+    selectedRepoId: string;
+    onRepoChange: (repoId: string) => void;
     onMobileClose: () => void;
 }
 
 export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({
     repositories,
-    selectedRepoUrl,
+    selectedRepoId,
     onRepoChange,
     onMobileClose
 }) => {
 
-    const getRepoDisplayName = (url: string) => {
+    const getRepoDisplayName = (repo: Repository) => {
+        const url = repo.url;
         const match = url.match(/github\.com\/([^/]+\/[^/]+)/);
-        return match ? match[1] : url;
+        const baseName = match ? match[1].replace(/\.git$/, '') : repo.name;
+        const detail = repo.source_revision?.slice(0, 7) || repo.status.toUpperCase();
+        return `${baseName} · ${detail}`;
     };
 
     return (
@@ -53,13 +58,19 @@ export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({
                     </label>
                     <div className="relative group">
                         <select
-                            value={selectedRepoUrl}
+                            value={selectedRepoId}
                             onChange={(e) => onRepoChange(e.target.value)}
                             className="appearance-none w-full bg-black border border-border-default text-white rounded-none pl-4 pr-10 py-3 text-sm focus:outline-none focus:border-primary focus:shadow-[4px_4px_0px_0px_#CCFF00] font-mono cursor-pointer transition-all hover:border-text-secondary"
                         >
+                            <option value="" disabled>Select a ready repository</option>
                             {repositories.map((repo) => (
-                                <option key={repo.url} value={repo.url} className="bg-black text-white font-mono">
-                                    {getRepoDisplayName(repo.url)}
+                                <option
+                                    key={repo.id}
+                                    value={repo.id}
+                                    disabled={repo.status !== 'ready'}
+                                    className="bg-black text-white font-mono"
+                                >
+                                    {getRepoDisplayName(repo)}
                                 </option>
                             ))}
                         </select>

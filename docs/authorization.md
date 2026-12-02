@@ -40,10 +40,12 @@ The policy column names the required FastAPI dependencies or an explicit public 
 | `GET /api/v1/symbols` | get_optional_user + get_guest_session_id | Account or verified guest. Scope repository SQL by the matching owner column before accessing documents. Anonymous listing can be empty. | test_guest_identity |
 | `POST /api/v1/search` | get_optional_user + get_guest_session_id | Account or verified guest. Scope repository SQL by the matching owner column before accessing documents. Anonymous listing can be empty. | test_guest_identity |
 | `POST /api/v1/analyze-dependencies` | get_optional_user + get_guest_session_id | Account or verified guest. Scope repository SQL by the matching owner column before accessing documents. Anonymous listing can be empty. | test_guest_identity |
-| `POST /api/v1/chat` | get_optional_user + get_guest_session_id | Account or verified guest. Scope repository SQL by the matching owner column before accessing documents. Anonymous listing can be empty. | test_guest_identity |
-| `POST /api/v1/chat/stream` | get_optional_user + get_guest_session_id | Account or verified guest. Scope repository SQL by the matching owner column before accessing documents. Anonymous listing can be empty. | test_guest_identity |
+| `POST /api/v1/chat` | get_optional_user + get_guest_session_id | Authenticated account or verified guest is required before quota enforcement and generation. Scope repository SQL by the matching owner column before accessing documents. | test_guest_identity |
+| `POST /api/v1/chat/stream` | get_optional_user + get_guest_session_id | Authenticated account or verified guest is required before quota enforcement and generation. Scope repository SQL by the matching owner column before accessing documents. | test_guest_identity |
+| `POST /api/v1/repos/{repo_id}/archive` | get_current_user | Account. Scope the archive transition to user_id and preserve the immutable indexed version. | test_repository_versions |
+| `POST /api/v1/repos/{repo_id}/restore` | get_current_user | Account. Scope the restore transition to user_id and verify the source and complete vector index before activation. | test_repository_versions |
 | `DELETE /api/v1/repos/{repo_id}` | get_current_user | Account. Scope repository deletion to user_id. Upload creates a repository under this account. | test_repos |
-| `POST /api/v1/repos/upload` | get_current_user | Account. Scope repository deletion to user_id. Upload creates a repository under this account. | test_repos |
+| `POST /api/v1/repos/upload` | get_current_user | Account. ZIP embedding work consumes tenant and source-IP ingestion quotas; upload creates a repository under this account. | test_ingest_limits |
 | `GET /api/v1/sessions` | get_current_user | Account. Filter session by user_id before accessing messages or serializing content. Creation resolves any repository by account. | test_chat |
 | `POST /api/v1/sessions` | get_current_user | Account. Filter session by user_id before accessing messages or serializing content. Creation resolves any repository by account. | test_chat |
 | `GET /api/v1/sessions/{session_id}` | get_current_user | Account. Filter session by user_id before accessing messages or serializing content. Creation resolves any repository by account. | test_chat |
@@ -58,7 +60,7 @@ The policy column names the required FastAPI dependencies or an explicit public 
 | `POST /api/v1/guest/rotate` | credential | Current unexpired guest. Compare-and-swap its credential generation. | test_guest_identity |
 | `POST /api/v1/guest/merge` | get_current_user | Account. Import client-provided messages. Any attached repository must already belong to this account. | test_guest |
 | `WS /api/v1/ws/ingest/{repo_id}` | handshake | Account token in WebSocket handshake. Check active user and repo.user_id before accepting. | test_route_policy |
-| `POST /api/v1/diff/analyze` | get_optional_user | Supplied diff or uploaded content only. No stored repository lookup. Model cost control remains open for diff analysis. | test_route_policy |
+| `POST /api/v1/diff/analyze` | get_optional_user + get_guest_session_id | Authenticated account or verified guest is required; shared chat quota enforced before optional model call. Content is capped at 5,000 characters per side. | test_route_policy |
 | `POST /api/v1/chat/upload` | get_optional_user | Supplied diff or uploaded content only. No stored repository lookup. Model cost control remains open for diff analysis. | test_route_policy |
 | `POST /api/v1/diff/compare-commits` | _owned_git_repository | Account. Resolve repository by ID and user_id before reading the Git checkout. | test_git_history_access |
 | `GET /api/v1/diff/file-history/{repo_id}` | _owned_git_repository | Account. Resolve repository by ID and user_id before reading the Git checkout. | test_git_history_access |
@@ -69,7 +71,7 @@ The policy column names the required FastAPI dependencies or an explicit public 
 | `PATCH /api/v1/admin/users/{user_id}/role` | _check_role | Role and current organization. Scope users, sessions, repositories and usage to the organization. See audit for role escalation finding. | test_route_policy |
 | `DELETE /api/v1/admin/users/{user_id}` | _check_role | Role and current organization. Scope users, sessions, repositories and usage to the organization. See audit for role escalation finding. | test_route_policy |
 | `GET /api/v1/billing/plans` | public | Public plan catalog. | test_route_policy |
-| `POST /api/v1/billing/subscribe` | get_current_user | Account. Scope billing to account organization. See audit for outstanding paid-plan authorization. | test_route_policy |
+| `POST /api/v1/billing/subscribe` | _check_role | Organization admin/owner; paid activation blocked until verified payment confirmation is implemented. | test_route_policy |
 | `GET /api/v1/billing/invoices` | get_current_user | Account. Scope billing to account organization. See audit for outstanding paid-plan authorization. | test_route_policy |
 | `GET /api/v1/billing/current` | get_current_user | Account. Scope billing to account organization. See audit for outstanding paid-plan authorization. | test_route_policy |
 | `POST /api/v1/billing/cancel` | _check_role | Role and organization subscription. | test_route_policy |

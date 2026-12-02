@@ -1,5 +1,3 @@
-from functools import partial
-
 import pytest
 from unittest.mock import patch
 from pydantic import ValidationError
@@ -22,15 +20,21 @@ def test_embedding_transport_receives_usable_credential(monkeypatch):
         assert request.headers["x-goog-api-key"] == "disposable-sdk-fixture"
         return httpx.Response(200, json={"embeddings": [{"values": [0.25, 0.75]}]})
 
-    # Exercise the SDK's complete request construction without provider traffic.
-    monkeypatch.setattr(
-        llm_config,
-        "GoogleGenerativeAIEmbeddings",
-        partial(
-            llm_config.GoogleGenerativeAIEmbeddings,
-            client_args={"transport": httpx.MockTransport(receive)},
-        ),
-    )
+    transport = httpx.MockTransport(receive)
+
+    real_client = llm_config.Client
+
+    def receive_with_configured_client(*, api_key, http_options):
+        assert http_options.retry_options.attempts == 1
+        configured_options = http_options.model_copy(
+            update={
+                "client_args": {"transport": transport},
+                "async_client_args": {"transport": transport},
+            }
+        )
+        return real_client(api_key=api_key, http_options=configured_options)
+
+    monkeypatch.setattr(llm_config, "Client", receive_with_configured_client)
     assert llm_config.get_embedding_client().embed_query("offline fixture") == [
         0.25,
         0.75,
@@ -65,6 +69,17 @@ def test_configured_chat_reaches_normal_generation_factory(monkeypatch):
     with patch("app.services.llm_config.GoogleGenerativeAI") as constructor:
         rag_engine.get_llm()
     assert constructor.call_args.kwargs["model"] == "fixture-model"
+    assert constructor.call_args.kwargs["max_retries"] == 1
+
+
+def test_config_requires_embedding_budget_to_cover_all_attempts():
+    with pytest.raises(ValidationError, match="worst-case retry reservation"):
+        Settings(
+            MAX_REPO_EMBEDDING_TOKENS=250_000,
+            MAX_PROVIDER_ATTEMPTS=3,
+            MAX_INGESTION_TASK_RETRIES=3,
+            TENANT_DAILY_EMBEDDING_TOKENS=2_999_999,
+        )
 
 
 def test_fake_provider_is_deterministic_without_a_key(monkeypatch):

@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.database import Repository, User, get_db
+from app.core.database import ChatSession, Repository, User, get_db
 from app.tasks.ingest_task import ingest_repository_task
 from app.services.auth import get_optional_user, get_current_user, get_guest_session_id
 from pydantic import BaseModel, HttpUrl, field_validator
 from typing import Optional
+from datetime import datetime, timezone
 import uuid
 import os
 import shutil
@@ -19,7 +20,7 @@ from app.core.config import settings
 from app.core.security import validate_repo_url
 
 import app.services.rag_engine as rag_engine
-from app.api.rate_limiter import enforce_ingest_limit
+from app.api.rate_limiter import enforce_ingest_limit, reserve_provider_tokens
 
 router = APIRouter(prefix="/api/v1", tags=["repos"])
 logger = logging.getLogger("CodeRAG")
@@ -37,6 +38,44 @@ def _start_background_ingestion(
         local_path=local_path,
         force_reindex=force_reindex,
     )
+
+
+async def _dispatch_ingestion(
+    db: AsyncSession, repo: Repository, force_reindex: bool
+) -> bool:
+    """Try immediate dispatch; the durable pending row is retried by Celery beat."""
+    from sqlalchemy import update
+
+    queued_at = datetime.now(timezone.utc)
+    claimed = await db.execute(
+        update(Repository)
+        .where(Repository.id == repo.id, Repository.status == "pending")
+        .values(status="queued", updated_at=queued_at)
+    )
+    await db.commit()
+    if claimed.rowcount != 1:
+        return False
+
+    try:
+        _start_background_ingestion(repo.id, repo.url, repo.local_path, force_reindex)
+    except Exception as exc:
+        await db.execute(
+            update(Repository)
+            .where(
+                Repository.id == repo.id,
+                Repository.status == "queued",
+                Repository.updated_at == queued_at,
+            )
+            .values(status="pending", updated_at=datetime.now(timezone.utc))
+        )
+        await db.commit()
+        logger.warning(
+            "Ingestion dispatch deferred for repository %s (%s)",
+            repo.id,
+            type(exc).__name__,
+        )
+        return False
+    return True
 
 
 # -- Models --
@@ -162,6 +201,7 @@ async def list_repos(
                 "id": r.id,
                 "name": r.name,
                 "url": r.url,
+                "source_revision": r.source_revision,
                 "status": r.status,
                 "created_at": r.created_at,
                 "updated_at": r.updated_at,
@@ -173,6 +213,7 @@ async def list_repos(
             "id": active_repo.id,
             "name": active_repo.name,
             "url": active_repo.url,
+            "source_revision": active_repo.source_revision,
             "status": active_repo.status,
             "created_at": active_repo.created_at,
             "updated_at": active_repo.updated_at,
@@ -182,6 +223,134 @@ async def list_repos(
         else None,
         "is_guest": user is None,
     }
+
+
+@router.post("/repos/{repo_id}/archive")
+async def archive_repository(
+    repo_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Soft-archive a ready indexed version while preserving its evidence."""
+    from sqlalchemy import select, update
+
+    repo = await db.scalar(
+        select(Repository).where(
+            Repository.id == repo_id, Repository.user_id == user.id
+        )
+    )
+    if not repo:
+        raise HTTPException(status_code=404, detail="Repository not found")
+    result = await db.execute(
+        update(Repository)
+        .where(
+            Repository.id == repo_id,
+            Repository.user_id == user.id,
+            Repository.status == "ready",
+        )
+        .values(status="archived", updated_at=datetime.now(timezone.utc))
+    )
+    await db.commit()
+    if result.rowcount != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Only a ready repository version can be archived.",
+        )
+    return {"status": "archived", "repo_id": repo_id}
+
+
+@router.post("/repos/{repo_id}/restore")
+async def restore_repository(
+    repo_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Restore an archived version only when its source and complete index remain."""
+    from sqlalchemy import select, update
+
+    repo = await db.scalar(
+        select(Repository).where(
+            Repository.id == repo_id,
+            Repository.user_id == user.id,
+            Repository.status == "archived",
+        )
+    )
+    if not repo:
+        raise HTTPException(status_code=404, detail="Archived repository not found")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", user.id) or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,128}", repo.id
+    ):
+        raise HTTPException(status_code=409, detail="The repository path is invalid.")
+    data_root = Path(settings.DATA_DIR).resolve()
+    expected_repo_dir = data_root / "users" / user.id / "repos" / repo.id
+    expected_source = expected_repo_dir / "source"
+    if any(
+        directory.is_symlink()
+        for directory in (
+            data_root / "users",
+            data_root / "users" / user.id,
+            data_root / "users" / user.id / "repos",
+            expected_repo_dir,
+            expected_source,
+        )
+    ):
+        raise HTTPException(status_code=409, detail="The repository path is unsafe.")
+    if (
+        not repo.local_path
+        or Path(repo.local_path).resolve() != expected_source.resolve()
+        or not expected_source.is_dir()
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="The indexed source checkout is missing; re-ingest this revision.",
+        )
+    if not repo.vector_collection_name or not re.fullmatch(
+        r"[A-Za-z0-9_-]{1,128}", repo.vector_collection_name
+    ):
+        raise HTTPException(status_code=409, detail="The repository index is invalid.")
+
+    stats_path = expected_repo_dir / "stats.json"
+    if stats_path.is_symlink():
+        raise HTTPException(
+            status_code=409, detail="The repository index metadata is unsafe."
+        )
+    try:
+        expected_chunks = int(json.loads(stats_path.read_text("utf-8"))["chunk_count"])
+        client = rag_engine.get_qdrant_client()
+        if not client.collection_exists(repo.vector_collection_name):
+            raise HTTPException(
+                status_code=409,
+                detail="The vector index is missing; re-ingest this revision.",
+            )
+        indexed_chunks = client.count(repo.vector_collection_name, exact=True).count
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="Repository index verification is unavailable."
+        ) from exc
+    if expected_chunks <= 0 or indexed_chunks < expected_chunks:
+        raise HTTPException(
+            status_code=409,
+            detail="The vector index is incomplete; re-ingest this revision.",
+        )
+
+    result = await db.execute(
+        update(Repository)
+        .where(
+            Repository.id == repo_id,
+            Repository.user_id == user.id,
+            Repository.status == "archived",
+        )
+        .values(status="ready", updated_at=datetime.now(timezone.utc))
+    )
+    await db.commit()
+    if result.rowcount != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Repository state changed while it was being restored.",
+        )
+    return {"status": "ready", "repo_id": repo_id}
 
 
 @router.post("/ingest")
@@ -208,7 +377,9 @@ async def ingest_repo(
     if user:
         result = await db.execute(
             select(Repository).where(
-                Repository.user_id == user.id, Repository.url == str(request.repo_url)
+                Repository.user_id == user.id,
+                Repository.url == str(request.repo_url),
+                Repository.status != "archived",
             )
         )
         existing_repo = result.scalars().first()
@@ -219,6 +390,15 @@ async def ingest_repo(
             "message": "Repo already exists",
             "repo_id": existing_repo.id,
         }
+
+    budget_principal = user.id if user else f"guest:{owner_id}"
+    await reserve_provider_tokens(
+        budget_principal,
+        "embedding",
+        settings.MAX_REPO_EMBEDDING_TOKENS
+        * settings.MAX_PROVIDER_ATTEMPTS
+        * (settings.MAX_INGESTION_TASK_RETRIES + 1),
+    )
 
     repo_id = str(uuid.uuid4())
     raw_name = request.repo_name or str(request.repo_url).split("/")[-1]
@@ -240,19 +420,19 @@ async def ingest_repo(
         url=str(request.repo_url),
         local_path=local_path,
         vector_collection_name=vector_collection_name,
-        status="cloning",
+        status="pending",
     )
     db.add(new_repo)
     await db.commit()
 
     # Fire-and-forget background ingestion (no Celery/Redis required)
-    _start_background_ingestion(
-        repo_id, str(request.repo_url), local_path, request.force_reindex
-    )
+    dispatched = await _dispatch_ingestion(db, new_repo, request.force_reindex)
 
     return {
         "status": "success",
-        "message": "Ingestion started",
+        "message": (
+            "Ingestion started" if dispatched else "Ingestion queued for retry"
+        ),
         "repo_id": repo_id,
         "is_guest": user is None,
     }
@@ -265,7 +445,7 @@ async def delete_repo(
     user: User = Depends(get_current_user),
 ):
     """Delete a repository and all associated data."""
-    from sqlalchemy import select
+    from sqlalchemy import select, update
 
     result = await db.execute(
         select(Repository).where(
@@ -277,38 +457,105 @@ async def delete_repo(
     if not repo:
         raise HTTPException(status_code=404, detail="Repo not found")
 
-    # Delete local files
-    if repo.local_path and os.path.exists(os.path.dirname(repo.local_path)):
-        repo_dir = os.path.dirname(repo.local_path)
-        shutil.rmtree(repo_dir, ignore_errors=True)
+    # Claim deletion with a compare-and-set. The ingestion worker uses the same
+    # pending/queued -> cloning transition, so exactly one operation wins a race.
+    deletable_states = [
+        "pending",
+        "queued",
+        "ready",
+        "failed",
+        "delete_failed",
+        "archived",
+    ]
+    claimed = await db.execute(
+        update(Repository)
+        .where(
+            Repository.user_id == user.id,
+            Repository.id == repo_id,
+            Repository.status.in_(deletable_states),
+        )
+        .values(status="deleting", updated_at=datetime.now(timezone.utc))
+    )
+    await db.commit()
+    if claimed.rowcount != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Repository ingestion is active. Retry deletion after it finishes.",
+        )
+    await db.refresh(repo)
 
-    # Delete Qdrant collection
-    if repo.vector_collection_name:
-        try:
+    try:
+        collection = repo.vector_collection_name
+        if collection:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", collection):
+                raise ValueError("Repository has an invalid vector collection name")
             client = rag_engine.get_qdrant_client()
-            client.delete_collection(repo.vector_collection_name)
-            logger.info(f"Deleted Qdrant collection: {repo.vector_collection_name}")
-        except Exception as e:
-            logger.warning(
-                f"Could not delete Qdrant collection {repo.vector_collection_name}: {e}"
+            if client.collection_exists(collection):
+                client.delete_collection(collection)
+            rag_engine.clear_qa_chain_cache(collection)
+            (Path(settings.DATA_DIR) / f"bm25_{collection}.json").unlink(
+                missing_ok=True
             )
 
-    # Clear QA chain cache for this collection
-    rag_engine.clear_qa_chain_cache(repo.vector_collection_name)
+        data_root = Path(settings.DATA_DIR).resolve()
+        expected_repo_dir = data_root / "users" / user.id / "repos" / repo.id
+        # Do not let a corrupt row or an unexpected symlink redirect recursive
+        # cleanup outside this account's storage subtree.
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", user.id) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,128}", repo.id
+        ):
+            raise ValueError("Repository owner or ID is invalid")
+        for directory in (
+            data_root / "users",
+            data_root / "users" / user.id,
+            data_root / "users" / user.id / "repos",
+            expected_repo_dir,
+        ):
+            if directory.is_symlink():
+                raise ValueError("Repository storage path contains a symlink")
+        if not expected_repo_dir.resolve().is_relative_to(data_root):
+            raise ValueError("Repository storage path is outside DATA_DIR")
+        expected_source = expected_repo_dir / "source"
+        if (
+            repo.local_path
+            and Path(repo.local_path).resolve() != expected_source.resolve()
+        ):
+            raise ValueError("Repository path is outside its assigned storage root")
+        if expected_repo_dir.exists():
+            shutil.rmtree(expected_repo_dir)
 
-    await db.delete(repo)
-    await db.commit()
-    return {"status": "success"}
+        # Chat transcripts can contain source excerpts. Delete those with the
+        # repository so removing a private repository removes its derived data.
+        sessions = await db.scalars(
+            select(ChatSession).where(ChatSession.repo_id == repo.id)
+        )
+        for session in sessions:
+            await db.delete(session)
+        await db.delete(repo)
+        await db.commit()
+        return {"status": "success"}
+    except Exception as exc:
+        await db.rollback()
+        repo = await db.get(Repository, repo_id)
+        if repo is not None:
+            repo.status = "delete_failed"
+            await db.commit()
+        logger.exception("Repository deletion incomplete for %s", repo_id)
+        raise HTTPException(
+            status_code=503,
+            detail="Repository deletion is incomplete. Retry deletion to finish cleanup.",
+        ) from exc
 
 
 MAX_ZIP_SIZE = 100 * 1024 * 1024  # 100 MB limit
 MAX_ZIP_FILES = 10_000
-MAX_ZIP_EXTRACTED_SIZE = 500 * 1024 * 1024
+MAX_ZIP_EXTRACTED_SIZE = settings.MAX_REPO_CHECKOUT_BYTES
 MAX_ZIP_COMPRESSION_RATIO = 100
 
 
 @router.post("/repos/upload")
 async def upload_repo_zip(
+    connection: Request,
     file: UploadFile = File(...),
     repo_name: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
@@ -317,6 +564,12 @@ async def upload_repo_zip(
     """Upload a ZIP file containing a repository."""
     if not file.filename or not file.filename.endswith(".zip"):
         raise HTTPException(status_code=400, detail="Only ZIP files are accepted")
+
+    # ZIP ingestion can trigger the same expensive embedding work as a remote
+    # clone, so it must consume the per-organization quota as well.
+    await enforce_ingest_limit(user.organization_id or user.id)
+    client_host = connection.client.host if connection.client else "unknown"
+    await enforce_ingest_limit(f"upload-ip:{client_host}")
 
     repo_id = str(uuid.uuid4())
     raw_name = repo_name or file.filename.replace(".zip", "")
@@ -415,15 +668,26 @@ async def upload_repo_zip(
                             )
                         target.write(chunk)
 
-        new_repo.status = "indexing"
+        new_repo.status = "pending"
+        await reserve_provider_tokens(
+            user.id,
+            "embedding",
+            settings.MAX_REPO_EMBEDDING_TOKENS
+            * settings.MAX_PROVIDER_ATTEMPTS
+            * (settings.MAX_INGESTION_TASK_RETRIES + 1),
+        )
         await db.commit()
 
         # Fire-and-forget background ingestion (upload:// URL handled by ingest.py)
-        _start_background_ingestion(repo_id, new_repo.url, local_path, True)
+        dispatched = await _dispatch_ingestion(db, new_repo, True)
 
         return {
             "status": "success",
-            "message": "ZIP uploaded and indexing started",
+            "message": (
+                "ZIP uploaded and indexing started"
+                if dispatched
+                else "ZIP uploaded and queued for retry"
+            ),
             "repo_id": repo_id,
             "repo_name": safe_name,
         }

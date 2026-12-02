@@ -126,6 +126,9 @@ async def test_repository_and_conversation_boundaries(client, db_session, tmp_pa
                     await client.delete(f"/api/v1/repos/{rid}", headers=header)
                 ).status_code == expected
     chain.assert_not_called()
+    from app.api.rate_limiter import chat_limiter
+
+    assert not chat_limiter.requests
 
 
 async def test_usage_only_counts_current_organization(client, db_session):

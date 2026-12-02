@@ -8,6 +8,7 @@ from app.services.auth import get_current_user
 from pydantic import BaseModel, field_validator
 from typing import Optional, List, Dict
 from datetime import datetime, timezone
+import json
 import logging
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,21 @@ class MessageCreate(BaseModel):
     role: str
     content: str
     sources: Optional[List[Dict]] = None
+
+    @field_validator("sources")
+    @classmethod
+    def validate_sources(cls, sources):
+        if sources is not None and len(sources) > 32:
+            raise ValueError("A message may contain at most 32 sources")
+        if (
+            sources is not None
+            and len(
+                json.dumps(sources, ensure_ascii=False, default=str).encode("utf-8")
+            )
+            > 256 * 1024
+        ):
+            raise ValueError("Message sources are too large")
+        return sources
 
     @field_validator("role")
     @classmethod
@@ -203,7 +219,10 @@ async def add_session_message(
         raise HTTPException(status_code=404, detail="Session not found")
 
     new_msg = ChatMessage(
-        session_id=session_id, role=message.role, content=message.content
+        session_id=session_id,
+        role=message.role,
+        content=message.content,
+        sources=message.sources,
     )
     try:
         db.add(new_msg)
@@ -258,6 +277,7 @@ async def export_session(
                 {
                     "role": m.role,
                     "content": m.content,
+                    "sources": m.sources,
                     "created_at": m.created_at.isoformat() if m.created_at else None,
                 }
                 for m in messages

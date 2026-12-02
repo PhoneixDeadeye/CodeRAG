@@ -1,5 +1,5 @@
 // src/components/FileExplorer.test.tsx
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FileExplorer } from './FileExplorer';
 import { act } from 'react';
@@ -28,6 +28,7 @@ vi.mock('../hooks/useRecentFiles', () => ({
 
 // Import the mocked module
 import * as api from '../lib/api';
+import type { FileContentResponse } from '../lib/api';
 
 // Mock API response
 const mockTree = [
@@ -110,5 +111,42 @@ describe('FileExplorer', () => {
         await waitFor(() => {
             expect(screen.getByText('Repository not found')).toBeInTheDocument();
         });
+    });
+
+    it('keeps the latest file selection when an earlier read finishes later', async () => {
+        let resolveFirst!: (file: FileContentResponse) => void;
+        const firstRead = new Promise<FileContentResponse>(resolve => { resolveFirst = resolve; });
+        const firstFile: FileContentResponse = {
+            path: 'a.ts', content: 'old file', language: 'typescript', github_link: 'https://github.com/example/repo/blob/main/a.ts',
+        };
+        const secondFile: FileContentResponse = {
+            path: 'b.ts', content: 'new file', language: 'typescript', github_link: 'https://github.com/example/repo/blob/main/b.ts',
+        };
+        const onFileSelect = vi.fn();
+
+        vi.mocked(api.getFileTree).mockResolvedValue({
+            tree: [
+                { name: 'a.ts', path: 'a.ts', type: 'file' },
+                { name: 'b.ts', path: 'b.ts', type: 'file' },
+            ],
+            repo_url: null,
+        });
+        vi.mocked(api.getFileContent).mockImplementation(path => (
+            path === 'a.ts' ? firstRead : Promise.resolve(secondFile)
+        ));
+
+        render(<FileExplorer onFileSelect={onFileSelect} onExplainFile={() => { }} repoId="test-repo" />);
+        await screen.findByText('a.ts');
+
+        fireEvent.click(screen.getByText('a.ts'));
+        fireEvent.click(screen.getByText('b.ts'));
+        await waitFor(() => expect(onFileSelect).toHaveBeenCalledWith(secondFile));
+
+        await act(async () => {
+            resolveFirst(firstFile);
+            await firstRead;
+        });
+        expect(onFileSelect).toHaveBeenCalledTimes(1);
+        expect(onFileSelect).toHaveBeenLastCalledWith(secondFile);
     });
 });

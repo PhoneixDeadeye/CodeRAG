@@ -1,6 +1,6 @@
 # Release status
 
-**Public launch is on hold.** This is the first remediation checkpoint after the audit and roadmap. No production deployment, release tag, live model evaluation or restore drill has occurred.
+**Public launch is on hold.** No production deployment, release tag, live model evaluation or restore drill has occurred.
 
 | Change | Verification | Residual risk |
 |---|---|---|
@@ -63,4 +63,128 @@ Reproduce the offline end-to-end check with a clean private Compose project, the
 
 After the smoke fixes, `python -m pytest -q --tb=short --cov=app --cov-report=term` passed 153 tests and skipped the one explicitly live-provider test. Overall application coverage was 54%. The requested backend-core coverage floor remains unmet. The six-file Vitest suite passed 23 tests. `npm run lint` and `npm run build` both passed.
 
-The Chromium Playwright runner was retried with all three browser binaries installed and the hash-synced Python environment. Its configured backend web server failed during startup because it connects to PostgreSQL on localhost, where this Windows host has no PostgreSQL service. The clean image smoke above covers the application workflow through real PostgreSQL, Redis and Qdrant, but the browser test suite has not yet been run against a browser-reachable Compose stack. The former browser baseline of 56 failed tests is therefore not considered resolved.
+The browser-only startup blocker described in the earlier checkpoint has since been resolved. The Playwright configuration can use already-running external servers, and the full browser matrix now runs against the current frontend source and a disposable PostgreSQL/Redis/Qdrant-backed app stack. See the verification section below.
+
+## Browser journey and frontend checkpoint, 27 November 2026
+
+The full Playwright matrix completed with **76 passed, 4 skipped and 0 failed** across Chromium, Firefox, WebKit and mobile Chromium (80 cases total). The four skips are the explicitly disabled no-repository chat-generation journey; provider-backed response assertions remain covered by the deterministic service smoke. The E2E fixtures now dismiss the delayed first-run tour, use the app's real command-field and repository controls, open guest authentication through its actual profile control, and create/logout a disposable account.
+
+The mobile account journey exposed two accessibility/usability defects and both are fixed: the mobile sidebar toggle now has an accessible name, expanded state and controlled-navigation relationship; the drawer now stacks above floating actions so it receives taps while open. The registration/logout journey passes on desktop and mobile. API list/config, diff analysis, chat route behavior and repository form validation also pass through the frontend proxy.
+
+Reproduction used `E2E_EXTERNAL_SERVERS=1`, `PLAYWRIGHT_BASE_URL=http://127.0.0.1:5173`, and the installed Playwright browser directory, running `npm test -- --workers=2 --retries=0 --timeout=20000 --global-timeout=600000 --reporter=line`. The frontend Vite dev server served the current source; the backend used the previously built Linux image with a fresh disposable PostgreSQL, Redis and Qdrant stack. Test configuration used the fake provider and development Host settings. No external model calls or paid services were used.
+
+
+## Account and billing hardening, 27 November 2026
+
+Closed two additional security findings from the baseline audit. GitHub sign-in no longer treats the profile's email field as proof of identity. The callback looks up GitHub's verified primary email, uses a stable provider-scoped placeholder when none is available, and returns HTTP 409 when that verified email already belongs to a password account. Users must sign in and explicitly connect GitHub; the callback binds that connection to the user recorded in the single-use OAuth state and rejects a GitHub identity already linked elsewhere. Regression tests cover unverified profile email, verified primary email, existing-account collisions and explicit-link ownership.
+
+Billing now requires an organization admin or owner for subscribe/cancel mutations. The paid-plan endpoint always refuses activation with HTTP 501 until verified, idempotent payment processing is implemented; Stripe configuration or a client-selected plan is not proof of payment. Tests prove a member receives HTTP 403 and an admin cannot create a paid subscription. `docs/authorization.md` now records the actual nested role guard.
+
+Focused verification: `python -m pytest -q tests/test_billing.py tests/test_oauth.py --tb=short` — 9 passed. Full verification used the isolated local Python 3.11 test environment with `ENV=test`, `HF_HUB_OFFLINE=1`, `DISTRIBUTED_RATE_LIMITING=false` and a dummy `GOOGLE_API_KEY`: `python -m pytest -q --tb=short` — **160 passed, 1 skipped** in 61.61 seconds. The skip is the explicitly live-provider flow. Three LangChain deprecation warnings remain. Ruff check passed for the changed Python files. `git diff --check` passed. No live model, payment provider, or external service was called.
+
+Public release remains blocked. Paid subscriptions intentionally do not work until a real payment webhook is implemented; GitHub OAuth with no verified primary address creates an account with a provider-scoped placeholder, so password recovery/email workflows need a deliberate product policy. The backend image scan, frontend image rebuild after the mobile fix, coverage gates, dependency remediation, provider model lifecycle, live model evaluation, restore/rollback drill, host configuration and public staging remain incomplete. Testing remains under the original US$1 cap; the user's correction was about 100% project completeness, not a request to raise the spend limit.
+
+## Anonymous inference and queue-failure hardening, 27 November 2026
+
+Chat, streamed chat and AI diff analysis now require an authenticated account or a valid server-issued guest credential before generation. Guest requests are limited by both guest identity and source IP using the shared chat quota. Diff payloads are capped at 5,000 characters per side and file paths at 256 characters. This closes the anonymous model-cost path; it does not replace a provider token/cost budget or a global monthly spend limit, which still needs a deliberate production policy.
+
+The Redis fixed-window limiter now increments its counter and sets the first-request expiration atomically with a Lua script. This prevents a worker failure between separate `INCR` and `EXPIRE` commands from leaving an immortal rate-limit key. When Celery rejects an ingestion dispatch, the repository now records `failed` and the API returns a retryable HTTP 503 rather than leaving it marked `cloning`. This handles an immediate broker outage; a transactional outbox is still required to close the database/queue dual-write gap and prove recovery across ambiguous delivery failures.
+
+Focused checks passed: 38 tests across chat, streaming, diff, guest identity, distributed rate limiting and route policy. The complete backend suite then passed **166 tests, 1 skipped** in 41.48 seconds, with three existing LangChain deprecation warnings. Ruff passed on all changed Python files. These are local tests with fake/mock providers and no paid calls. The most recent frontend checks remain 23 unit tests passed, a successful production build and lint with 0 errors / 38 warnings; the Playwright checkpoint is 76 passed / 4 intentional skips / 0 failed.
+
+## Final local hardening checkpoint, 27 November 2026
+
+ZIP upload now applies both organization and source-IP ingestion quotas before repository creation or archive extraction. Added a configurable `MAX_REPOS_PER_CHAT` limit (default 5, bounded to 25) and rejects repeated repository IDs so a single multi-repository request cannot fan out without limit. Corrected the `.env.example` quota description to say per-hour, matching the fixed-window implementation.
+
+Final backend verification on this source state: **168 passed, 1 skipped** in 38.91 seconds using the local Python 3.11 test environment, fake provider configuration and no paid provider calls. The skip remains the explicit live-provider test. The focused new upload/config/chat tests passed (27 tests); all app, test and script Ruff checks passed, and all 107 checked Python files are formatted. Frontend `npm audit` reported **0 vulnerabilities** across 627 dependencies. Bandit 1.9.4 scanned 8,632 application lines and reported no High findings (2 Medium and 7 Low remain). `pip-audit` could not complete its vulnerability-service query in this environment, so current Python advisory status is still unverified; no clean scan is claimed. `git diff --check` passed.
+
+The separate browser suite remains the earlier full matrix result (76 passed, 4 intentional skips, 0 failures); it was not rerun against a newly rebuilt container because the current backend image rebuild and frontend image rebuild are not available in this environment. The app code therefore has strong local source-level verification, but exact-image security, deployed-browser, staging, live model and recovery evidence remain release gates.
+
+## Follow-up release hardening, 30 November 2026
+
+The ingestion broker path now keeps `pending` work in PostgreSQL, periodically dispatches it through Celery Beat, reclaims old `queued` rows, and claims jobs atomically so duplicate messages do not start a second indexer. Transient failures return to `pending`; an exhausted task becomes `failed`. This is an at-least-once database outbox pattern; delivery and recovery have unit coverage, but the full outage behavior has not been exercised against live PostgreSQL and Redis in this checkout.
+
+Repository deletion now uses a compare-and-set state claim, refuses active indexing, validates the assigned storage subtree, removes sparse/dense/file artifacts and linked chat transcripts, and marks partial cleanup `delete_failed` for a safe retry. New regression tests cover successful cleanup, active-job refusal, and a vector-store failure. Every account, guest, and ZIP checkout is bounded by configurable size and entry-count limits and rejects symlinks/reparse points before parsing or embedding. Policy-rejected inputs are terminal task failures rather than provider retries. The ZIP expanded-size cap now matches `MAX_REPO_CHECKOUT_BYTES` (64 MiB by default).
+
+Verification on 30 November: the full backend suite passed **179 tests and skipped 1 explicitly live-provider test** in 162.44 seconds. The three warnings are upstream LangChain deprecations. Focused ingestion/deletion checks passed 37 tests; after a final cross-platform reparse-point portability adjustment, 5 checkout/guest-retention tests passed again. Ruff passed across app/tests/scripts; 109 Python files were formatted; `git diff --check` passed. Frontend Vitest passed **23 tests across 6 files**. The frontend production build completed (3,995 modules). ESLint exited 0 with **0 errors and 38 warnings**. `npm audit` reported **0 vulnerabilities across the current lockfile**.
+
+Current scan/runtime limits: the Python test environment used for this run does not contain Bandit; the available `pip-audit` process did not return from its advisory-service request and was stopped, so Python dependency advisories are not verified. No Docker CLI/engine or local PostgreSQL/Redis/Qdrant stack was available, so the browser matrix and exact-image build/scan were not rerun on this source. The previous 76/4/0 Playwright result and 27 November private Compose smoke are historical evidence, not verification of these later changes. Backend coverage remains below plan thresholds (the last measured overall figure was 54%); the global provider token/dollar budget, verify/select/archive workflow for separate repository versions, immutable commit-backed citations, licensed evaluation, backup restore, rollback and operational monitoring are open. No public host/domain or valid model credential is configured, no live provider call or hosting spend occurred, and public launch remains on hold.
+
+The opt-in live end-to-end test was also corrected to use the current registration, ingest, repository-list, chat, streaming, and deletion contracts. It requires both `CODERAG_RUN_LIVE_E2E=1` and an explicit `CODERAG_TEST_REPO_URL`; its default run was verified to skip with that reason. It was not executed against a live provider or repository under the current test budget.
+
+## Release verification follow-up, 2 December 2026
+
+This is the latest local checkpoint on `codex/launch-hardening`. It supersedes earlier local test counts and coverage measurements above; it is not a public-release approval.
+
+### Changes and security findings
+
+- Chat and streaming now resolve and authorize the selected repository/session before consuming request quotas. A cross-tenant denial therefore does not spend that caller's chat quota. Regression coverage asserts both the denial and the absence of limiter side effects.
+- Repository version controls now select by stable repository ID, display the indexed commit, and support archive, integrity-checked restore, and explicitly confirmed permanent deletion. Commit links require HTTPS GitHub host/path validation and a complete 40-character commit ID.
+- The previously skipped no-repository browser journey is now active. Playwright retries are disabled so CI does not hide flaky failures, and traces/videos are retained on failure. CI now runs the configured Chromium, Firefox, WebKit, and mobile Chromium projects against its fake-provider production Compose stack.
+- The first current Node audit found Critical `GHSA-ghv9-86vm-4v8m` in `cross-spawn` 7.0.6, reachable through the dependency graph. A package override pins 7.1.2; a clean `npm ci` and subsequent full `npm audit` report zero vulnerabilities.
+- Auditing the full Python development lock uncovered `PYSEC-2026-1845` in `pytest` 8.4.1. Updated to `pytest` 9.2.0 with compatible `pytest-asyncio` 1.5.0, regenerated both platform development locks, and extended CI to audit the Linux runtime lock plus both platform development locks. All three lock audits report no known vulnerabilities.
+- Set the async fixture loop scope explicitly to `function`; the current test run has no pytest-asyncio configuration warning. Its three reported warnings are the existing LangChain deprecations.
+- Gitleaks 8.30.1 scanned all refs and 48 commits with full redaction; it found no leaks.
+- Daily token reservations now have focused route tests for chat, diff, and ingestion budget enforcement. These validate the local/mock behavior only; the Redis outage and accounting behavior still need an integration run. They are estimated token ceilings, not dollar limits.
+- Frontend lifecycle cleanup removed all 26 React/ESLint warnings: tree collapse is derived without effect-driven state updates, stale session/autocomplete/file/search responses cannot replace the active view, a new chat aborts the previous stream, admin requests are cancelled when their filters change, elapsed time updates on a timer, and procedural 3D visuals use deterministic data. The quick-search modal aborts stale requests on query change and close. Toast and welcome hooks are separated from component modules for reliable hot reload; browser storage access is guarded.
+- Global code search now implements escaped whole-word matching and filename sorting, removes the unsupported date sort, and uses keyboard-operable accessible option controls. Added regression tests for session/search/file request races, new-session handoff, cancellation, local chat commands/errors, and search/filter/sort/retry behavior. Current frontend tests pass **42 tests across 12 files**.
+- Replaced outdated quick-run claims and aligned the README and run guide with the current Python/Node versions, deterministic fake-provider smoke mode, and explicit public-release hold.
+- Added the MIT `LICENSE` already declared by README, security reporting instructions, contribution guide, changelog, and GitHub issue/PR templates.
+
+### Local verification
+
+| Area | Command/check | Result |
+|---|---|---|
+| Backend | `python -m pytest -q --tb=short` with `ENV=test`, offline Hugging Face, local rate limits, and the mocked test key | **199 passed, 1 explicitly live-provider test skipped**, 3 upstream LangChain deprecation warnings. No live provider call. |
+| Backend coverage | `python -m coverage run --source=app -m pytest -q --tb=short`, then `python -m coverage report` | **57% overall** (4,763 statements); `app/core` **69%** (794 statements). The plan's 85% core floor is not met. |
+| Frontend | `npm run test -- --run` | **42 passed across 12 files**. |
+| Frontend coverage | `npm run test -- --run --coverage.enabled --coverage.provider=v8 --coverage.reporter=text-summary --coverage.include=src/**/*.{ts,tsx}` | Statements **32.39%** (864/2,667); branches 27.04%; functions 24.67%; lines 33.47%. The plan's 80% floor is not met. |
+| Frontend lint/build | `npm run lint -- --max-warnings=0`; `npm run build` | Strict lint exits 0 with **0 warnings**. TypeScript and Vite build pass; Vite transformed 4,001 modules. |
+| Node advisories | `npm audit --audit-level=high` after clean install | **0 vulnerabilities** across the full lockfile. |
+| Python advisories | `scripts/audit_lock.py` on `requirements-linux.lock`, `requirements-linux-dev.lock`, and `requirements-win-dev.lock`, then `pip-audit --strict --no-deps --disable-pip` | **No known vulnerabilities across the runtime lock and both platform development locks**. Audit emits its advisory to prefer full dependency resolution/hash metadata; the repository's CI scans these materialized exact pins. |
+| Git history secrets | `go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact=100 --log-opts=--all .` | **No leaks found** across 48 commits and about 4.23 MB scanned. |
+| Static analysis | `bandit -r app -lll`; Semgrep Python and OWASP Top 10 rules on `app frontend/src` | Bandit: **0 High**, 2 Medium and 7 Low. Semgrep: **0 findings** across 194 scanned files / 81 rules. |
+| Python quality | `ruff check app tests scripts`; `ruff format --check app tests scripts`; `git diff --check` | All pass; 113 Python files are formatted. |
+| Migration inventory | `alembic heads`; `alembic history` | One linear head at `a4c83d920f61`, the source-revision migration. No online PostgreSQL upgrade/downgrade was run here. |
+| Browser suite | `npm test -- --list` | **80 cases discovered** across Chromium, Firefox, WebKit, and mobile Chromium. The browser cases were not executed locally. |
+
+### Remaining release gates
+
+- This workstation has no Docker CLI/engine or configured staging host. The Compose image build/smoke, the new browser run, exact-image Trivy scans, and PostgreSQL-backed migration/ownership job are configured in GitHub Actions but have not run for this working-tree revision. `alembic upgrade head --sql` cannot render the existing data-dependent guest-ownership preflight through Alembic's offline `MockConnection`; use the online PostgreSQL migration job to verify it.
+- Full-history Gitleaks scanning is clean for this checkout. Trivy source/lock and exact-image scans are configured in CI but remain unverified on this working-tree revision.
+- Coverage remains below the unchanged 85% backend-core / 80% frontend targets. CI currently runs tests but does not enforce those coverage floors; reaching the floors and adding non-masking threshold gates remain open work.
+- `npm run test -- --list` reports 80 Playwright cases across the four configured browser projects. They are not locally verified against the current source; CI's production Compose/browser job must pass on the release commit.
+- The 150-question, five-repository licensed gold set, human-reviewed RAG evaluation, retrieval ablations, Lighthouse/axe/manual accessibility checks, performance/load targets, and real-provider lifecycle query remain incomplete.
+- Backup/restore, rollback, live Redis/Celery/Qdrant failure drills, cross-worker tracing/metrics, alerts/Sentry, and a public staging run remain unverified.
+- No production host/domain or usable provider credential is configured. The authorized test-spend cap remains **US$1 total**; no paid model call or hosting spend has been made. The token limits are estimated-token reservations, not a hard USD billing cap.
+- No release tag or deployment was created. Public launch remains blocked until the gates in PLAN.md have passing evidence and any remaining owner choices are supplied.
+
+## Continued local verification, 2 December 2026
+
+This checkpoint supersedes the earlier same-day local counts where noted. It covers the current working tree on `codex/launch-hardening`; it does not certify the unrun production Compose path or approve public release.
+
+### Fixes and checks
+
+- `SimpleCache` now protects shared state with a reentrant lock and distinguishes a cached `None` from a cache miss. Tests cover TTL expiry, cleanup, statistics, decorator keys, `None`, and concurrent access.
+- Added core tests for token encryption, environment validation, container probes, structured API errors, and tracing with no collector configured. Full backend verification passed **211 tests, with 1 explicit live-provider skip**; `app/core` statement coverage measured **89.66% (720/803)**. CI now fails if that scope falls below the planned 85% floor.
+- Frontend guest credential failures now use a safe typed error. A 429 says to wait and retry; network details are not exposed. The chat error banner preserves this message.
+- The floating quick-action button moved above the chat composer after the browser test exposed that it intercepted the send button. Its open/close control now has an accessible name and expanded state.
+- Browser checks now assert keyboard help opens/closes, `?` remains text while the chat input is focused, empty messages cannot be sent, and anonymous diff analysis is denied with 401. The previous diff browser test incorrectly expected a successful unauthenticated request.
+- Guest identity issuance remains limited to 10 per minute by default. The environment setting is explicit in Compose and `.env.example`; the CI-only Compose browser environment raises it so fresh isolated test contexts do not consume the production-style limit.
+- Local Playwright passed **42/42 cases** across Chromium desktop and mobile Chromium. The run used Vite and Uvicorn, a disposable SQLite database, and the deterministic fake provider. It does not validate PostgreSQL migrations, Redis/Celery/Qdrant, Firefox/WebKit, container images, or production CSP.
+- Frontend Vitest passed **45 tests across 12 files**. Strict ESLint reported zero warnings; TypeScript and Vite built 4,001 modules. Current full-source frontend statement coverage is **32.87% (879/2,674)**, below the plan's 80% target.
+- Ruff checks and format checks passed for the changed Python core and tests. Git diff whitespace checking passed; Git printed only its existing LF/CRLF working-copy notices. CI and Compose YAML both parsed successfully.
+
+The authorized testing cap remains **US$1 total**. No paid provider call, hosting spend, push, release tag, or deployment occurred. Firefox/WebKit and the production-like Compose browser job, exact-image scans, online PostgreSQL migrations, frontend coverage target, licensed evaluation corpus, accessibility audit, load evidence, backup/restore, rollback, distributed observability, and staging remain open release gates.
+
+## Frontend verification follow-up, 2 December 2026
+
+This checkpoint supersedes the earlier frontend test count and coverage measurements above.
+
+- Added API contract tests for request wrappers, guest headers, SSE parsing/errors, exports, and auth headers; auth tests for account restoration/refresh, merge failures, and modal registration/login; guest-session persistence; ingestion-job state transitions; password policy; welcome storage; deterministic visual randomness; and account settings. The login/welcome modals and settings navigation now expose accessible controls. Auth reopens with cleared credentials. Settings now trims API-key names and reports clipboard failures with a manual-copy fallback.
+- Frontend Vitest passed **93 tests across 22 files**. Strict ESLint completed with zero warnings, including with generated coverage files present. TypeScript and Vite built the production frontend (4,001 modules). `git diff --check`, `package.json` parsing, and CI/Compose YAML parsing passed.
+- The CI coverage command measures every frontend `.ts` and `.tsx` source file and enforces an 80% statement floor individually on seven client foundation modules: `src/lib/api.ts` (**90.27%**), `errors.ts` (**100%**), `guestCredential.ts` (**90.62%**), `guestSession.ts` (**98.04%**), `passwordPolicy.ts` (**100%**), `seededRandom.ts` (**100%**), and `welcomeStorage.ts` (**100%**). `src/lib/logger.ts` remains in the full-source report but is not included in those per-file floors. `AuthModal.tsx` is at **95.91%**, `WelcomeModal.tsx` at **100%**, and `SettingsPage.tsx` at **91.25%** statement coverage.
+- Full frontend coverage is **50.14% statements (1,345/2,682)**, 41.97% branches, 40.15% functions, and 51.39% lines. The seven scoped floors pass, but pages and substantial UI components remain lightly or untested, so the plan's 80% whole-frontend target is still open.
+- The complete Playwright suite passed **42/42** on the latest source across Chromium desktop and mobile Chromium. It used Vite, Uvicorn, a disposable SQLite database, and the deterministic fake provider; it does not validate Firefox/WebKit or the production Compose, PostgreSQL, Redis, Celery, and Qdrant path.
+
+The public-release blockers and US$1 total testing cap stated above are unchanged. No live model call, hosting spend, push, tag, or deployment occurred.

@@ -6,6 +6,13 @@ interface Credential {
     expires_at: string;
 }
 
+export class GuestCredentialError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'GuestCredentialError';
+    }
+}
+
 async function loadOrIssue(origin: string): Promise<string> {
     const saved = localStorage.getItem(storageKey);
     if (saved) {
@@ -21,10 +28,15 @@ async function loadOrIssue(origin: string): Promise<string> {
     const response = await fetch(`${origin}/api/v1/guest/sessions`, {
         method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) throw new Error(`Could not start guest session (HTTP ${response.status}).`);
+    if (!response.ok) {
+        const message = response.status === 429
+            ? 'Too many guest sessions were requested from this network. Wait a moment, then retry.'
+            : `Could not start a guest session (HTTP ${response.status}).`;
+        throw new GuestCredentialError(message);
+    }
     const credential: Credential = await response.json();
     if (!credential.token || !(Date.parse(credential.expires_at) > Date.now())) {
-        throw new Error('Guest session response was invalid.');
+        throw new GuestCredentialError('The guest session response was invalid. Refresh the page or retry.');
     }
     localStorage.setItem(storageKey, JSON.stringify(credential));
     return credential.token;
@@ -33,8 +45,18 @@ async function loadOrIssue(origin: string): Promise<string> {
 export function getGuestCredential(origin: string): Promise<string> {
     if (!pending) {
         const issue = () => loadOrIssue(origin);
-        const load = async (): Promise<string> =>
-            navigator.locks ? await navigator.locks.request(storageKey, issue) : await issue();
+        const load = async (): Promise<string> => {
+            try {
+                return navigator.locks
+                    ? await navigator.locks.request(storageKey, issue)
+                    : await issue();
+            } catch (error) {
+                if (error instanceof GuestCredentialError) throw error;
+                throw new GuestCredentialError(
+                    'Could not connect to the guest session service. Check your connection and retry.'
+                );
+            }
+        };
         pending = load().finally(() => { pending = undefined; });
     }
     return pending;

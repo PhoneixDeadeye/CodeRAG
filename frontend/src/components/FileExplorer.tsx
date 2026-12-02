@@ -31,15 +31,14 @@ const FileTreeItem: React.FC<{
 }> = ({ node, depth, onFileSelect, onExplainFile, selectedPath, searchTerm, focusedPath, onTogglePin, isPinned, multiSelectMode, selectedPaths = [], onToggleMultiSelect, collapseSignal }) => {
     // When searching, folders are always expanded; otherwise user controls expansion
     const autoExpand = searchTerm.length > 0;
-    const [userExpanded, setUserExpanded] = useState(depth < 2);
+    const [expansion, setExpansion] = useState(() => ({ collapseSignal, expanded: depth < 2 }));
     const itemRef = useRef<HTMLDivElement>(null);
 
-    // Effect to handle collapse signal
-    useEffect(() => {
-        if (collapseSignal && depth > 0) {
-            setUserExpanded(false);
-        }
-    }, [collapseSignal, depth]);
+    // Derive collapsed state from the parent's signal so collapsing the tree does
+    // not trigger a second render for every folder in a large repository.
+    const userExpanded = expansion.collapseSignal === collapseSignal
+        ? expansion.expanded
+        : depth === 0 && expansion.expanded;
 
     const expanded = autoExpand || userExpanded;
 
@@ -89,7 +88,7 @@ const FileTreeItem: React.FC<{
         return (
             <div className="animate-fade-in" ref={itemRef}>
                 <button
-                    onClick={() => setUserExpanded(!userExpanded)}
+                    onClick={() => setExpansion({ collapseSignal, expanded: !userExpanded })}
                     className={clsx(
                         "w-full flex items-center gap-2 px-4 py-1.5 text-sm transition-all group border-l-2",
                         isFocused ? "bg-white/5 border-primary" : "border-transparent hover:bg-white/5 hover:border-white/10",
@@ -223,27 +222,36 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     const { pinnedFiles, togglePin, isPinned } = usePinnedFiles();
     const { addRecentFile } = useRecentFiles();
     const containerRef = useRef<HTMLDivElement>(null);
+    const treeRequestRef = useRef(0);
+    const fileSelectionRequestRef = useRef(0);
 
     const loadTree = useCallback(async () => {
+        const requestId = ++treeRequestRef.current;
         setLoading(true);
         setError(null);
         try {
             const data = await getFileTree(repoId);
+            if (requestId !== treeRequestRef.current) return;
             setTree(data.tree);
             setRepoUrl(data.repo_url);
         } catch (err: unknown) {
+            if (requestId !== treeRequestRef.current) return;
             const error = err as { response?: { data?: { detail?: string } } };
             setError(error.response?.data?.detail || 'Failed to load file tree');
         } finally {
-            setLoading(false);
+            if (requestId === treeRequestRef.current) setLoading(false);
         }
     }, [repoId]);
 
     useEffect(() => {
-        loadTree();
-        const handleRefresh = () => loadTree();
+        void loadTree();
+        const handleRefresh = () => void loadTree();
         window.addEventListener('refreshFileTree', handleRefresh);
-        return () => window.removeEventListener('refreshFileTree', handleRefresh);
+        return () => {
+            treeRequestRef.current += 1;
+            fileSelectionRequestRef.current += 1;
+            window.removeEventListener('refreshFileTree', handleRefresh);
+        };
     }, [loadTree]);
 
     // Flatten tree for keyboard navigation
@@ -260,19 +268,22 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     }, [tree]);
 
     const handleFileSelect = useCallback(async (path: string) => {
+        const requestId = ++fileSelectionRequestRef.current;
         setSelectedPath(path);
         try {
             const content = await getFileContent(path, repoId);
+            if (requestId !== fileSelectionRequestRef.current) return;
             onFileSelect(content);
             addRecentFile(content);
         } catch (err) {
-            logger.error('Failed to load file', err);
+            if (requestId === fileSelectionRequestRef.current) logger.error('Failed to load file', err);
         }
     }, [onFileSelect, addRecentFile, repoId]);
 
     // Keyboard navigation
     const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
         const currentIndex = focusedPath ? flattenedPaths.indexOf(focusedPath) : -1;
+        if (flattenedPaths.length === 0) return;
 
         if (e.key === 'ArrowDown') {
             e.preventDefault();
@@ -287,15 +298,13 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         }
     }, [focusedPath, flattenedPaths, handleFileSelect]);
 
-    const handleToggleMultiSelect = (path: string) => {
-        setSelectedPaths(prev => {
-            const updated = prev.includes(path)
-                ? prev.filter(p => p !== path)
-                : [...prev, path];
-            onMultiSelect?.(updated);
-            return updated;
-        });
-    };
+    const handleToggleMultiSelect = useCallback((path: string) => {
+        const updated = selectedPaths.includes(path)
+            ? selectedPaths.filter(selectedPath => selectedPath !== path)
+            : [...selectedPaths, path];
+        setSelectedPaths(updated);
+        onMultiSelect?.(updated);
+    }, [onMultiSelect, selectedPaths]);
 
     // Count total files
     const fileCount = useMemo(() => {
@@ -377,7 +386,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                             </a>
                         )}
                         <button
-                            onClick={() => setCollapseSignal(Date.now())}
+                            onClick={() => setCollapseSignal(signal => signal + 1)}
                             className="p-1.5 hover:bg-white/10 rounded-lg transition-colors text-text-secondary hover:text-white"
                             title="Collapse All Folders"
                         >

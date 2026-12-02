@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { setAuthToken, login as apiLogin, register as apiRegister, mergeGuestSession, refreshAccessToken, exchangeGitHubCode } from '../lib/api';
 import { getGuestSessionId, exportGuestDataForMerge, clearGuestSession, hasGuestData } from '../lib/guestSession';
 import { discardGuestCredential } from '../lib/guestCredential';
@@ -32,6 +32,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [token, setToken] = useState<string | null>(localStorage.getItem('token'));
     const [isLoading, setIsLoading] = useState(true);
+    const authInitializationStarted = useRef(false);
 
     // Guest session ID - always available for guest mode
     const guestSessionId = getGuestSessionId();
@@ -87,6 +88,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Initialize
     useEffect(() => {
+        // Session changes are verified by login/register/refresh flows below.
+        // This effect only restores an existing session once; otherwise setting
+        // a token and explicitly loading the user would issue duplicate /me calls.
+        if (authInitializationStarted.current) return;
+        authInitializationStarted.current = true;
+
         if (token) {
             setAuthToken(token);
             fetchMe(token);

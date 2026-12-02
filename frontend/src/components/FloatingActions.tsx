@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import {
-    Plus, X, MessageSquarePlus, Search,
-    FolderOpen, ArrowUp, type LucideIcon
+    Plus, X, type LucideIcon
 } from 'lucide-react';
 import clsx from 'clsx';
 
-interface FloatingAction {
+export interface FloatingAction {
     icon: LucideIcon;
     label: string;
     onClick: () => void;
@@ -24,7 +23,9 @@ export const FloatingActions: React.FC<FloatingActionsProps> = ({
     const [isExpanded, setIsExpanded] = useState(false);
 
     const positionClasses = position === 'bottom-right'
-        ? 'right-8 bottom-8 md:right-10 md:bottom-10'
+        // Keep the quick-action button above the chat composer so it cannot
+        // intercept the send control on desktop or mobile layouts.
+        ? 'right-8 bottom-28 md:right-10 md:bottom-36'
         : 'left-8 bottom-8 md:left-10 md:bottom-10';
 
     const actionOrigin = position === 'bottom-right' ? 'items-end' : 'items-start';
@@ -65,6 +66,8 @@ export const FloatingActions: React.FC<FloatingActionsProps> = ({
             {/* Main FAB button */}
             <button
                 onClick={() => setIsExpanded(!isExpanded)}
+                aria-label={isExpanded ? 'Close quick actions' : 'Open quick actions'}
+                aria-expanded={isExpanded}
                 className={clsx(
                     "relative size-16 rounded-2xl flex items-center justify-center shadow-[0_15px_40px_rgba(0,0,0,0.4)] transition-all duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)] group",
                     isExpanded
@@ -85,54 +88,6 @@ export const FloatingActions: React.FC<FloatingActionsProps> = ({
             </button>
         </div>
     );
-};
-
-// Preset configurations for common use cases
-export const useFloatingActions = (callbacks: {
-    onNewChat?: () => void;
-    onSearch?: () => void;
-    onFiles?: () => void;
-    onScrollTop?: () => void;
-}) => {
-    const actions: FloatingAction[] = [];
-
-    if (callbacks.onNewChat) {
-        actions.push({
-            icon: MessageSquarePlus,
-            label: 'New Chat',
-            onClick: callbacks.onNewChat,
-            color: 'bg-emerald-500',
-        });
-    }
-
-    if (callbacks.onSearch) {
-        actions.push({
-            icon: Search,
-            label: 'Quick Search',
-            onClick: callbacks.onSearch,
-            color: 'bg-amber-500',
-        });
-    }
-
-    if (callbacks.onFiles) {
-        actions.push({
-            icon: FolderOpen,
-            label: 'Files & Explorer',
-            onClick: callbacks.onFiles,
-            color: 'bg-indigo-500',
-        });
-    }
-
-    if (callbacks.onScrollTop) {
-        actions.push({
-            icon: ArrowUp,
-            label: 'Scroll to Top',
-            onClick: callbacks.onScrollTop,
-            color: 'bg-slate-600',
-        });
-    }
-
-    return actions;
 };
 
 export default FloatingActions;

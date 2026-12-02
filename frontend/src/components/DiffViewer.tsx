@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useToast } from './Toast';
+import { useToast } from './toastContext';
 import {
     History, Share2, Sparkles, FileEdit, ArrowRight,
     ChevronUp, ChevronDown, Columns, List,

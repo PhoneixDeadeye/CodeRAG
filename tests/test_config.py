@@ -84,6 +84,7 @@ class TestProductionConfiguration:
             TRUSTED_HOSTS=["app.example.com"],
             GITHUB_REDIRECT_URI="https://app.example.com/api/v1/auth/github/callback",
             ENABLE_HSTS=True,
+            DISTRIBUTED_RATE_LIMITING=True,
             GOOGLE_API_KEY="test-api-key",
         )
         assert settings.ENV == "production"

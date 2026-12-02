@@ -48,8 +48,9 @@ export function useWorkspaceState() {
     }, []);
 
     // Actions
-    const handleRepoSelect = useCallback((repoId: string) => {
+    const handleRepoSelect = useCallback((repoId: string, repoName?: string) => {
         setActiveRepoId(repoId);
+        if (repoName) setCurrentRepo(repoName);
     }, []);
 
     const handleMultiSelect = useCallback((paths: string[]) => {

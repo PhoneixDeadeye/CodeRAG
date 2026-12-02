@@ -11,9 +11,15 @@ from langchain_community.document_loaders.generic import GenericLoader
 from langchain_community.document_loaders.parsers import LanguageParser
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from app.core.security import validate_repo_url
+from app.core.config import settings
 
 # Use central logging configuration
 logger = logging.getLogger(__name__)
+
+
+class IngestionRejectedError(ValueError):
+    """A repository violates a deterministic ingestion safety limit."""
+
 
 # --- Secret Scanning Patterns ---
 SECRET_PATTERNS = [
@@ -234,6 +240,7 @@ def load_and_index_repo(
     force_reindex: bool = False,
     *,
     guest: bool = False,
+    expected_revision: Optional[str] = None,
 ) -> Optional[List[Document]]:
     """
     1. Clones the repo to repo_path.
@@ -258,15 +265,19 @@ def load_and_index_repo(
             return None
         logger.info(f"[UPLOAD] Processing uploaded repo at {repo_path}")
     else:
-        # Git Workflow
+        # Git Workflow. Keep an existing checkout pinned during Celery retries:
+        # pulling a moving branch here could mix chunks from different commits.
         if os.path.exists(repo_path):
             try:
                 repo = git.Repo(repo_path)
-                logger.info(f"[UPDATING] Updating existing repo at {repo_path}...")
-                repo.remotes.origin.pull()
+                if expected_revision and repo.head.commit.hexsha != expected_revision:
+                    repo.git.checkout(expected_revision)
+                logger.info(
+                    f"[CHECKOUT] Reusing commit {repo.head.commit.hexsha} at {repo_path}"
+                )
             except Exception as e:
                 logger.warning(
-                    f"[WARNING] Could not pull, cleaning and re-cloning: {e}"
+                    f"[WARNING] Could not reuse checkout, cleaning and re-cloning: {e}"
                 )
                 if os.path.exists(repo_path):
                     # Git uses read-only files sometimes, causing rmtree to fail on Windows
@@ -287,35 +298,54 @@ def load_and_index_repo(
                 raise ValueError(f"Failed to clone repository: {str(e)}")
 
     # 3. Process and return texts
-    if guest:
-        check_guest_checkout(repo_path)
+    check_repository_checkout(repo_path)
+    source_revision = None if is_upload else get_latest_commit_hash(repo_path)
+    if not is_upload and not re.fullmatch(r"[0-9a-fA-F]{40}", source_revision or ""):
+        raise IngestionRejectedError("Could not determine an immutable source revision")
+    if expected_revision and source_revision != expected_revision:
+        raise IngestionRejectedError(
+            "Repository checkout changed while its index was being retried"
+        )
     texts = _process_repo_files(repo_path, url)
+    if source_revision:
+        for document in texts:
+            document.metadata["source_revision"] = source_revision
     return texts
 
 
-def check_guest_checkout(path: str) -> None:
-    """Bound the checkout before parsing or making embedding calls."""
+def check_repository_checkout(path: str) -> None:
+    """Reject unsafe or oversized checkouts before parsing or embedding."""
     total = 0
     count = 0
+    max_bytes = settings.MAX_REPO_CHECKOUT_BYTES
+    max_entries = settings.MAX_REPO_CHECKOUT_ENTRIES
     for directory, dirs, files in os.walk(path):
         for name in [*dirs, *files]:
             entry = os.path.join(directory, name)
             info = os.lstat(entry)
-            if (
-                stat.S_ISLNK(info.st_mode)
-                or getattr(info, "st_file_attributes", 0)
-                & stat.FILE_ATTRIBUTE_REPARSE_POINT
-            ):
-                raise ValueError("Guest repositories may not contain symbolic links")
+            if stat.S_ISLNK(info.st_mode) or getattr(
+                info, "st_file_attributes", 0
+            ) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+                raise IngestionRejectedError(
+                    "Repository checkouts may not contain symbolic links"
+                )
             count += 1
             if stat.S_ISREG(info.st_mode):
                 total += info.st_size
-            if count > 10000 or total > 64 * 1024 * 1024:
-                raise ValueError("Guest checkout exceeds 64 MiB or 10,000 entries")
+            if count > max_entries or total > max_bytes:
+                raise IngestionRejectedError(
+                    "Repository exceeds the configured size or file-count limit"
+                )
+
+
+def check_guest_checkout(path: str) -> None:
+    """Compatibility wrapper for guest-specific callers and tests."""
+    check_repository_checkout(path)
 
 
 def load_and_index_repo_from_path(path: str) -> List[Document]:
     """Load and index a repository already present at the given path (e.g. uploaded zip)."""
+    check_repository_checkout(path)
     return _process_repo_files(path, "local-upload")
 
 

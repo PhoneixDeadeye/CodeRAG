@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { getConfig, listRepos, type AppConfig } from '../lib/api';
+import { listRepos } from '../lib/api';
 import { AuthModal } from './AuthModal';
 import type { ChatSession } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -12,7 +12,7 @@ import { SidebarNavigation } from './sidebar/SidebarNavigation';
 import { UserProfile } from './sidebar/UserProfile';
 
 interface SidebarProps {
-    onRepoSelect?: (repoId: string) => void;
+    onRepoSelect?: (repoId: string, repoName?: string) => void;
     onSessionSelect?: (session: ChatSession | null) => void;
     currentSessionId?: string | null;
     onShowSearch?: () => void;
@@ -43,45 +43,52 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onClose
 }) => {
     const { user, logout, isGuest } = useAuth();
-    const [config, setConfig] = useState<AppConfig | null>(null);
     const [repositories, setRepositories] = useState<Repository[]>([]);
-    const [selectedRepoUrl, setSelectedRepoUrl] = useState<string>('');
+    const [selectedRepoId, setSelectedRepoId] = useState<string>('');
     const [showAuthModal, setShowAuthModal] = useState(false);
 
     const refreshRepos = useCallback(() => {
         listRepos().then((data) => {
             const repos = data.repos || [];
-            setRepositories(repos.map(r => ({ id: r.id, url: r.url, name: r.name, indexed_at: r.updated_at })));
-
-            if (repos.length > 0) {
-                const active = data.active;
-                setSelectedRepoUrl((currentUrl) => {
-                    if (active) return active.url;
-                    if (currentUrl) return currentUrl;
-                    onRepoSelect?.(repos[0].id);
-                    return repos[0].url;
-                });
-            }
+            const mapped = repos.map(r => ({
+                id: r.id,
+                url: r.url,
+                name: r.name,
+                indexed_at: r.updated_at,
+                source_revision: r.source_revision,
+                status: r.status,
+            }));
+            setRepositories(mapped);
+            const current = mapped.find(r => r.id === selectedRepoId && r.status === 'ready');
+            const activeId = data.active?.status === 'ready' ? data.active.id : null;
+            const active = activeId
+                ? mapped.find(r => r.id === activeId)
+                : undefined;
+            const next = current || active || mapped.find(r => r.status === 'ready');
+            setSelectedRepoId(next?.id || '');
+            if (next) onRepoSelect?.(next.id, next.name);
         }).catch(err => {
             logger.error('Failed to load repos:', err);
         });
-    }, [onRepoSelect]);
+    }, [onRepoSelect, selectedRepoId]);
 
-    // Load config and repositories on mount and when the repository handler changes.
+    // Refresh version state after ingest, archive, or restore operations.
     useEffect(() => {
-        getConfig().then(setConfig).catch(err => {
-            logger.error('Failed to load config:', err);
-        });
+        const onRepositoriesUpdated = () => refreshRepos();
+        window.addEventListener('coderag:repositories-updated', onRepositoriesUpdated);
         refreshRepos();
+        return () => window.removeEventListener('coderag:repositories-updated', onRepositoriesUpdated);
     }, [refreshRepos]);
 
-    const handleRepoChange = (url: string) => {
-        setSelectedRepoUrl(url);
-        const repo = repositories.find(r => r.url === url);
+    const handleRepoChange = (repoId: string) => {
+        setSelectedRepoId(repoId);
+        const repo = repositories.find(r => r.id === repoId);
         if (repo && onRepoSelect) {
-            onRepoSelect(repo.id);
+            onRepoSelect(repo.id, repo.name);
         }
     };
+
+    const selectedRepo = repositories.find(repo => repo.id === selectedRepoId);
 
 
 
@@ -95,13 +102,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 />
             )}
 
-            <aside className={clsx(
-                "fixed inset-y-0 left-0 z-40 w-80 flex flex-col transition-transform duration-300 ease-in-out md:translate-x-0 md:relative md:flex bg-sidebar-dark backdrop-blur-xl border-r border-border-default",
+            <aside id="primary-navigation" className={clsx(
+                "fixed inset-y-0 left-0 z-[60] w-80 flex flex-col transition-transform duration-300 ease-in-out md:translate-x-0 md:relative md:flex bg-sidebar-dark backdrop-blur-xl border-r border-border-default",
                 isOpen ? 'translate-x-0' : '-translate-x-full'
             )}>
                 <RepoSwitcher
                     repositories={repositories}
-                    selectedRepoUrl={selectedRepoUrl}
+                    selectedRepoId={selectedRepoId}
                     onRepoChange={handleRepoChange}
                     onMobileClose={onClose}
                 />
@@ -109,7 +116,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <SidebarNavigation
                     repositories={repositories}
                     currentSessionId={currentSessionId}
-                    selectedRepoUrl={selectedRepoUrl || config?.current_repo || undefined}
+                    selectedRepoUrl={selectedRepo?.url}
                     onSessionSelect={onSessionSelect!}
                     onShowFiles={onShowFiles}
                     onShowSearch={onShowSearch}

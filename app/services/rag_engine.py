@@ -166,7 +166,7 @@ def create_vector_db(texts: List[Document], collection_name: str) -> int:
 
         logger.info(f"  Batch {batch_num}/{total_batches} ({len(batch)} chunks)")
 
-        max_retries = 3
+        max_retries = settings.MAX_PROVIDER_ATTEMPTS
         for attempt in range(max_retries):
             try:
                 vector_store = QdrantVectorStore(
@@ -444,7 +444,8 @@ def _transient(exc):
 
 
 async def _retry_generation(stream_factory):
-    for attempt in range(3):
+    max_attempts = settings.MAX_PROVIDER_ATTEMPTS
+    for attempt in range(max_attempts):
         _generation_circuit.check()
         delivered = False
         try:
@@ -458,7 +459,7 @@ async def _retry_generation(stream_factory):
             if not _transient(exc):
                 raise
             _generation_circuit.failure()
-            if delivered or attempt == 2:
+            if delivered or attempt + 1 == max_attempts:
                 raise
             await asyncio.sleep(2**attempt)
 

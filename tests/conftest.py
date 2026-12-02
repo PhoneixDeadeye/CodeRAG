@@ -9,7 +9,12 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.main import app
 from app.core.database import get_db, Base
-from app.api.rate_limiter import login_limiter, chat_limiter, ingest_limiter
+from app.api.rate_limiter import (
+    chat_limiter,
+    ingest_limiter,
+    login_limiter,
+    provider_token_budget,
+)
 
 
 # --- Pytest Asyncio Configuration ---
@@ -30,6 +35,7 @@ async def clear_rate_limiters():
     login_limiter.requests.clear()
     chat_limiter.requests.clear()
     ingest_limiter.requests.clear()
+    provider_token_budget.clear()
 
 
 # --- Async Database Fixture (In-Memory SQLite) ---

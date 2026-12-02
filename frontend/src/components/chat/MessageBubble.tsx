@@ -154,7 +154,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                                 {message.sources.map((src, i) => (
                                     <button
                                         key={i}
-                                        onClick={() => onSourceClick(src, src.start_line && src.end_line ?
+                                        onClick={() => onSourceClick({
+                                            ...src,
+                                            source: src.source || src.metadata?.source || '',
+                                        }, src.start_line && src.end_line ?
                                             Array.from({ length: src.end_line - src.start_line + 1 }, (_, i) => src.start_line! + i) :
                                             undefined
                                         )}
@@ -162,7 +165,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                                     >
                                         <FileText className="w-3.5 h-3.5 text-primary" />
                                         <span className="text-xs font-mono text-gray-400 group-hover/source:text-white transition-colors truncate max-w-[150px]">
-                                            {src.source.split('/').pop()}
+                                            {(src.source || src.metadata?.source || 'Source').split('/').pop()}
                                         </span>
                                         {src.start_line && (
                                             <span className="text-[10px] text-text-secondary bg-bg-surface px-1.5 py-0.5 font-mono border border-border-subtle">

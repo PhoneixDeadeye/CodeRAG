@@ -53,5 +53,5 @@ def test_checkout_size_checked_before_embedding(tmp_path):
 
     with (tmp_path / "fixture.bin").open("wb") as file:
         file.truncate(64 * 1024 * 1024 + 1)
-    with pytest.raises(ValueError, match="64 MiB"):
+    with pytest.raises(ValueError, match="configured size or file-count limit"):
         check_guest_checkout(str(tmp_path))

@@ -1,5 +1,7 @@
 import os
+import re
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 from fastapi import HTTPException
 import logging
 
@@ -23,23 +25,55 @@ def validate_safe_path(base_path: str, requested_path: str) -> str:
 
 
 def generate_github_link(
-    repo_url: str, file_path: str, start_line: int = 0, end_line: int = 0
+    repo_url: str,
+    file_path: str,
+    start_line: int = 0,
+    end_line: int = 0,
+    source_revision: str | None = None,
 ) -> str:
-    """Generate a valid GitHub deep link for a file and line range."""
-    if not repo_url or "github.com" not in repo_url:
+    """Build a source link pinned to the exact commit used for indexing."""
+    if (
+        not repo_url
+        or not source_revision
+        or not re.fullmatch(r"[0-9a-fA-F]{40}", source_revision)
+    ):
         return ""
 
-    # Standardize repo URL
-    base_url = repo_url.rstrip("/")
-    if base_url.endswith(".git"):
-        base_url = base_url[:-4]
+    try:
+        parsed = urlsplit(repo_url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname != "github.com"
+            or parsed.username
+            or parsed.password
+            or parsed.port not in (None, 443)
+        ):
+            return ""
+    except ValueError:
+        return ""
 
-    clean_path = file_path.lstrip("/\\").replace("\\", "/")
-    branch = "main"  # Default branch assumption
+    repo_parts = [part for part in parsed.path.strip("/").split("/") if part]
+    if len(repo_parts) != 2:
+        return ""
+    owner, repository = repo_parts
+    if repository.endswith(".git"):
+        repository = repository[:-4]
+    if not owner or not repository:
+        return ""
 
-    link = f"{base_url}/blob/{branch}/{clean_path}"
-    if start_line > 0:
-        link += f"#L{start_line}"
-        if end_line > start_line:
+    clean_path = file_path.replace("\\", "/").lstrip("/")
+    path_parts = clean_path.split("/")
+    if not clean_path or any(part in {"", ".", ".."} for part in path_parts):
+        return ""
+    encoded_path = "/".join(quote(part, safe="") for part in path_parts)
+    base = (
+        "https://github.com/"
+        f"{quote(owner, safe='')}/{quote(repository, safe='')}/blob/"
+        f"{source_revision.lower()}/{encoded_path}"
+    )
+    if isinstance(start_line, int) and start_line > 0:
+        link = base + f"#L{start_line}"
+        if isinstance(end_line, int) and end_line > start_line:
             link += f"-L{end_line}"
-    return link
+        return link
+    return base

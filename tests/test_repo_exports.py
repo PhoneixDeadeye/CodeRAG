@@ -17,8 +17,27 @@ async def test_export_repository_chat_with_unicode_title(client, db_session, fmt
     db_session.add(session)
     await db_session.flush()
     session_id = session.id
-    db_session.add(
-        ChatMessage(session_id=session_id, role="user", content="literal <text>")
+    db_session.add_all(
+        [
+            ChatMessage(session_id=session_id, role="user", content="literal <text>"),
+            ChatMessage(
+                session_id=session_id,
+                role="assistant",
+                content="Answer with a source",
+                sources=[
+                    {
+                        "metadata": {"source": "src/<script>alert(1)</script>.py"},
+                        "github_link": "https://github.com/example/repo/blob/"
+                        + "a" * 40
+                        + "/src/file.py#L1",
+                    },
+                    {
+                        "metadata": {"source": "unsafe"},
+                        "github_link": "javascript:alert(1)",
+                    },
+                ],
+            ),
+        ]
     )
     await db_session.commit()
     db_session.expunge_all()
@@ -30,7 +49,12 @@ async def test_export_repository_chat_with_unicode_title(client, db_session, fmt
         assert "日本語 &lt;notes&gt;" in result.text
         assert "sample &amp; examples" in result.text
         assert "literal &lt;text&gt;" in result.text
+        assert "src/&lt;script&gt;alert(1)&lt;/script&gt;.py" in result.text
+        assert "javascript:alert(1)" not in result.text
     elif fmt == "markdown":
         assert "sample & examples" in result.text
+        assert r"src/\<script\>alert\(1\)\</script\>\.py" in result.text
+        assert "javascript:alert(1)" not in result.text
     else:
         assert result.json()["session"]["repository"]["name"] == "sample & examples"
+        assert result.json()["messages"][1]["sources"][0]["metadata"]["source"]

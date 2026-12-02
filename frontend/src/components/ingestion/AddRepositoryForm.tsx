@@ -4,7 +4,9 @@ import { Rocket, Link as LinkIcon, Loader2 } from 'lucide-react';
 interface AddRepositoryFormProps {
     repoUrl: string;
     setRepoUrl: (url: string) => void;
-    onSubmit: () => void;
+    onSubmit: (forceReindex: boolean) => void;
+    forceReindex: boolean;
+    setForceReindex: (enabled: boolean) => void;
     isSubmitting: boolean;
     hasActiveJob: boolean;
 }
@@ -12,12 +14,14 @@ interface AddRepositoryFormProps {
 export const AddRepositoryForm: React.FC<AddRepositoryFormProps> = ({
     repoUrl, setRepoUrl,
     onSubmit,
+    forceReindex,
+    setForceReindex,
     isSubmitting,
     hasActiveJob
 }) => {
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        onSubmit();
+        onSubmit(forceReindex);
     };
 
     return (
@@ -54,6 +58,21 @@ export const AddRepositoryForm: React.FC<AddRepositoryFormProps> = ({
                                 Only public GitHub repositories are supported.
                             </p>
                         </div>
+
+                        <label className="flex items-start gap-3 text-sm text-text-secondary">
+                            <input
+                                type="checkbox"
+                                checked={forceReindex}
+                                onChange={(event) => setForceReindex(event.target.checked)}
+                                className="mt-1 accent-primary"
+                            />
+                            <span>
+                                Create a new indexed version
+                                <span className="block text-xs text-text-muted mt-1">
+                                    Keep the current version available until the new commit finishes indexing.
+                                </span>
+                            </span>
+                        </label>
 
                         {/* Submit Buttons */}
                         <div className="flex justify-end gap-3 pt-2">
