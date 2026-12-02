@@ -1,4 +1,13 @@
 import { test, expect } from '@playwright/test';
+import { dismissWelcomeTour } from './helpers';
+
+async function openGuestAuthModal(page: import('@playwright/test').Page, isMobile: boolean): Promise<void> {
+    if (isMobile) {
+        await page.getByRole('button', { name: /open navigation menu/i }).click();
+    }
+    await page.getByRole('button').filter({ hasText: 'GUEST_USER' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+}
 
 /**
  * Authentication E2E Tests
@@ -8,57 +17,19 @@ import { test, expect } from '@playwright/test';
 test.describe('Authentication', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto('/');
+        await page.waitForLoadState('networkidle');
+        await dismissWelcomeTour(page);
     });
 
     test('should display login modal when clicking sign in', async ({ page, isMobile }) => {
-        // Wait for the app to fully load
-        await page.waitForLoadState('networkidle');
-
-        if (isMobile) {
-            const menuButton = page.getByRole('button', { name: /menu|open sidebar/i });
-            if (await menuButton.isVisible()) await menuButton.click();
-        }
-
-        // Look for sign in button - this appears only for guest users
-        const signInButton = page.locator('button:has-text("Sign In")').first();
-
-        // Skip test if sign-in button isn't visible (e.g., already logged in or guest mode disabled)
-        if (!(await signInButton.isVisible({ timeout: 5000 }).catch(() => false))) {
-            test.skip();
-            return;
-        }
-
-        await signInButton.click();
-
-        // Verify modal appears
-        await expect(page.getByRole('dialog')).toBeVisible();
+        await openGuestAuthModal(page, isMobile);
         await expect(page.getByLabel(/email/i)).toBeVisible();
         await expect(page.getByLabel(/password/i)).toBeVisible();
     });
 
     test('should show error for invalid credentials', async ({ page, isMobile }) => {
         test.slow();
-        // Wait for the app to fully load
-        await page.waitForLoadState('networkidle');
-
-        if (isMobile) {
-            const menuButton = page.getByRole('button', { name: /menu|open sidebar/i });
-            if (await menuButton.isVisible()) await menuButton.click();
-        }
-
-        // Look for sign in button - this appears only for guest users
-        const signInButton = page.locator('button:has-text("Sign In")').first();
-
-        // Skip test if sign-in button isn't visible
-        if (!(await signInButton.isVisible({ timeout: 5000 }).catch(() => false))) {
-            test.skip();
-            return;
-        }
-
-        await signInButton.click();
-
-        // Wait for modal to appear
-        await expect(page.getByRole('dialog')).toBeVisible();
+        await openGuestAuthModal(page, isMobile);
 
         // Fill invalid credentials
         await page.getByLabel(/email/i).fill('invalid@example.com');
@@ -73,10 +44,21 @@ test.describe('Authentication', () => {
         await expect(page.getByText(/invalid|incorrect|error|failed|validate|credentials/i)).toBeVisible({ timeout: 5000 });
     });
 
-    test('should handle logout', async ({ page }) => {
-        // Mock a logged in state or check if guest/user indicator
-        // Since we start fresh, we might be guest
-        // Let's assume guest for now, skipping explicit logout check if we can't easily login
+    test('should register an account and log out', async ({ page, isMobile }) => {
+        await openGuestAuthModal(page, isMobile);
+        await page.getByRole('dialog').getByRole('button', { name: 'Create Account', exact: true }).first().click();
+        await page.getByLabel(/email/i).fill(`e2e-${Date.now()}@example.com`);
+        await page.getByLabel('Password', { exact: true }).fill('E2eTestPass!234');
+        await page.getByLabel(/confirm password/i).fill('E2eTestPass!234');
+        await page.getByRole('dialog').getByRole('button', { name: 'Create Account', exact: true }).last().click();
+
+        await expect(page.getByText('ACCESS_GRANTED')).toBeVisible({ timeout: 10_000 });
+        if (isMobile) {
+            await page.getByRole('button', { name: /open navigation menu/i }).click();
+        }
+        await page.getByRole('alert').waitFor({ state: 'hidden', timeout: 6_000 }).catch(() => undefined);
+        await page.getByTitle('LOGOUT').click();
+        await expect(page.getByText('GUEST_USER')).toBeVisible();
     });
 
 
@@ -85,24 +67,20 @@ test.describe('Authentication', () => {
         await expect(page.locator('body')).toBeVisible();
 
         // Chat interface should be accessible
-        const chatInput = page.getByPlaceholder(/ask|type|question/i);
+        const chatInput = page.getByPlaceholder('ENTER_COMMAND_OR_QUERY...');
         await expect(chatInput).toBeVisible({ timeout: 10000 });
     });
 });
 
 test.describe('Registration', () => {
-    test('should show registration form', async ({ page }) => {
+    test('should show registration form', async ({ page, isMobile }) => {
         await page.goto('/');
-
-        // Look for register/sign up link
-        const registerLink = page.getByRole('link', { name: /register|sign up|create account/i });
-
-        if (await registerLink.isVisible()) {
-            await registerLink.click();
-
-            // Should show registration form
-            await expect(page.getByLabel(/email/i)).toBeVisible();
-            await expect(page.getByLabel(/password/i)).toBeVisible();
-        }
+        await page.waitForLoadState('networkidle');
+        await dismissWelcomeTour(page);
+        await openGuestAuthModal(page, isMobile);
+        await page.getByRole('dialog').getByRole('button', { name: 'Create Account', exact: true }).first().click();
+        await expect(page.getByLabel(/email/i)).toBeVisible();
+        await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
+        await expect(page.getByLabel(/confirm password/i)).toBeVisible();
     });
 });

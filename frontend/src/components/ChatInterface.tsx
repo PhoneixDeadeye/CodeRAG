@@ -19,6 +19,7 @@ interface ChatInterfaceProps {
     repoName: string;
     repoId?: string;
     onNewChat: () => void;
+    onSessionCreated: (sessionId: string) => void;
 }
 
 export const ChatInterface: React.FC<ChatInterfaceProps> = ({
@@ -27,7 +28,8 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
     contextFiles,
     sessionName,
     repoId,
-    onNewChat
+    onNewChat,
+    onSessionCreated,
 }) => {
     const {
         messages,
@@ -40,7 +42,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
         handleSendMessage,
         handleFeedback,
         handleSuggestionClick
-    } = useChatSession({ sessionId, repoId, contextFiles, onNewChat });
+    } = useChatSession({ sessionId, repoId, contextFiles, onNewChat, onSessionCreated });
 
     // UI Refs
     const messagesEndRef = useRef<HTMLDivElement>(null);

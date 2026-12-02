@@ -4,6 +4,7 @@ import { uploadFile } from '../../lib/api';
 import { Paperclip, X, ArrowUp, Lightbulb, ArrowRight, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
 import { logger } from '../../lib/logger';
+import { getApiErrorMessage } from '../../lib/errors';
 
 interface ChatInputProps {
     value: string;
@@ -83,9 +84,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             // Focus back on textarea
             textareaRef.current?.focus();
 
-        } catch (error: any) {
+        } catch (error: unknown) {
             logger.error("Upload failed", error);
-            alert(error.response?.data?.detail || "Failed to upload file");
+            alert(getApiErrorMessage(error, "Failed to upload file"));
         } finally {
             setIsUploading(false);
         }

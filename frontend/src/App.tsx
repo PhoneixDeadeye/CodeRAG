@@ -1,11 +1,12 @@
-import { useCallback, useEffect } from 'react';
+import { lazy, Suspense, useCallback, useEffect } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { KeyboardShortcuts } from './components/KeyboardShortcuts';
 import { useKeyboardShortcutsModal } from './hooks/useKeyboardShortcutsModal';
-import { WelcomeModal, useWelcomeModal } from './components/WelcomeModal';
+import { WelcomeModal } from './components/WelcomeModal';
+import { useWelcomeModal } from './hooks/useWelcomeModal';
 import { Menu } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
-import { useToast } from './components/Toast';
+import { useToast } from './components/toastContext';
 import { getFileContent } from './lib/api';
 import type { SourceDocument } from './lib/api';
 import { logger } from './lib/logger';
@@ -14,13 +15,39 @@ import { AppProviders } from './components/layout/AppProviders';
 import { MainView } from './components/layout/MainView';
 import { useAppNavigation } from './hooks/useAppNavigation';
 import { useWorkspaceState } from './hooks/useWorkspaceState';
-import ThreeBackground from './components/ThreeBackground';
+// WebGL is decorative. Loading it separately keeps first paint and the chat
+// shell responsive on lower-powered devices.
+const ThreeBackground = lazy(() => import('./components/ThreeBackground'));
+
+function Background() {
+  return (
+    <Suspense fallback={null}>
+      <ThreeBackground />
+    </Suspense>
+  );
+}
 
 function AppContent() {
-  const { isLoading } = useAuth();
+  const { isLoading, completeGitHubLogin } = useAuth();
   const { addToast } = useToast();
   const { isOpen: showShortcuts, close: closeShortcuts } = useKeyboardShortcutsModal();
   const { showWelcome, closeWelcome } = useWelcomeModal();
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    if (window.location.pathname !== '/auth/callback' || !code) return;
+
+    completeGitHubLogin(code)
+      .then(() => {
+        window.history.replaceState({}, '', '/');
+        addToast('GitHub account connected.', 'success');
+      })
+      .catch(() => {
+        window.history.replaceState({}, '', '/');
+        addToast('GitHub sign-in failed. Please try again.', 'error');
+      });
+  }, [addToast, completeGitHubLogin]);
 
   // Navigation State
   const {
@@ -64,7 +91,10 @@ function AppContent() {
   } = useWorkspaceState();
 
   const handleSourceClick = useCallback((source: SourceDocument, lines?: number[]) => {
-    getFileContent(source.source, activeRepoId).then(file => {
+    const sourceRepoId = typeof source.metadata?.repo_id === 'string'
+      ? source.metadata.repo_id
+      : activeRepoId;
+    getFileContent(source.source || source.metadata?.source || '', sourceRepoId).then(file => {
       setActiveFile(file);
       setHighlightLines(lines || []);
       setShowDependencyGraph(false);
@@ -154,7 +184,7 @@ function AppContent() {
   if (isLoading) {
     return (
         <div className="flex flex-col items-center justify-center min-h-screen bg-transparent text-primary font-mono gap-4 relative z-0">
-          <ThreeBackground />
+          <Background />
           <div className="relative z-10 flex flex-col items-center justify-center">
              <div className="relative w-24 h-24">
                 <div className="absolute inset-0 border-4 border-slate-500/20 rounded-full"></div>
@@ -185,7 +215,7 @@ function AppContent() {
 
   return (
       <div className="bg-transparent font-display h-screen flex overflow-hidden text-white selection:bg-indigo-500 selection:text-white relative z-0">
-        <ThreeBackground />
+        <Background />
       <Sidebar
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
@@ -211,6 +241,9 @@ function AppContent() {
 
       <button
         onClick={() => setSidebarOpen(!sidebarOpen)}
+        aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
+        aria-expanded={sidebarOpen}
+        aria-controls="primary-navigation"
         className="md:hidden fixed top-4 left-4 z-30 p-2 bg-black border border-border-default text-primary shadow-[4px_4px_0px_0px_white] hover:shadow-none hover:translate-x-0.5 hover:translate-y-0.5 transition-all rounded-none"
       >
         <Menu className="w-5 h-5" />
@@ -243,6 +276,8 @@ function AppContent() {
         setActiveRepoId={setActiveRepoId}
         currentSession={currentSession}
         currentSessionName={currentSessionName}
+        setCurrentSession={setCurrentSession}
+        setCurrentSessionName={setCurrentSessionName}
         currentRepo={currentRepo}
         onSourceClick={handleSourceClick}
         onNewChat={handleNewChat}

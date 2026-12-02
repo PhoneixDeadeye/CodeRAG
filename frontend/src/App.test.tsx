@@ -1,6 +1,17 @@
 import { render } from '@testing-library/react';
 import App from './App';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+type ApiModule = typeof import('./lib/api');
+
+vi.mock('./lib/api', async (importOriginal) => {
+    const actual = await importOriginal<ApiModule>();
+    return {
+        ...actual,
+        getConfig: vi.fn().mockResolvedValue({ current_repo: null, is_guest: true }),
+        listRepos: vi.fn().mockResolvedValue({ repos: [], active: null }),
+    };
+});
 
 describe('App', () => {
     it('renders without crashing', () => {

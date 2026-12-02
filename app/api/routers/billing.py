@@ -180,32 +180,30 @@ async def list_plans(
 @router.post("/subscribe", response_model=SubscriptionResponse)
 async def subscribe(
     body: SubscribeRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_role("admin", "owner")),
     db: AsyncSession = Depends(get_db),
 ):
     """Subscribe to a plan.
 
-    Paid plans (price_cents > 0) require Stripe to be fully configured.
-    Without Stripe credentials only the free tier is available.
+    Paid plan activation is disabled until a verified, idempotent payment event
+    can establish that the organization has paid. Stripe configuration alone
+    is not evidence of a successful payment.
     """
-    from app.core.config import settings as app_settings
-
     # Verify plan exists
     plan = await db.get(SubscriptionPlan, body.plan_id)
     if not plan:
         raise HTTPException(status_code=404, detail="Plan not found")
 
-    # Block paid plans when Stripe is not configured
+    # Never activate paid access from this client-controlled request. The
+    # payment webhook must be implemented before this path can be enabled.
     if plan.price_cents > 0:
-        if not app_settings.STRIPE_SECRET_KEY or not app_settings.STRIPE_WEBHOOK_SECRET:
-            raise HTTPException(
-                status_code=501,
-                detail=(
-                    f"Paid plan '{plan.name}' requires Stripe integration which is not "
-                    "configured. Set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, or "
-                    "select the Free plan."
-                ),
-            )
+        raise HTTPException(
+            status_code=501,
+            detail=(
+                f"Paid plan '{plan.name}' is unavailable until payment confirmation "
+                "is implemented. Select the Free plan for now."
+            ),
+        )
 
     # Check for existing active subscription
     existing = await db.scalar(

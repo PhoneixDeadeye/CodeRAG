@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
+import { setWelcomeDismissed } from '../lib/welcomeStorage';
 
 interface WelcomeModalProps {
     onClose: () => void;
 }
-
-const STORAGE_KEY = 'coderag_welcome_shown';
 
 export const WelcomeModal: React.FC<WelcomeModalProps> = ({ onClose }) => {
     const [currentSlide, setCurrentSlide] = useState(0);
@@ -39,7 +38,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ onClose }) => {
 
     const handleClose = () => {
         if (dontShowAgain) {
-            localStorage.setItem(STORAGE_KEY, 'true');
+            setWelcomeDismissed();
         }
         onClose();
     };
@@ -75,6 +74,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ onClose }) => {
                 <button
                     onClick={handleClose}
                     className="absolute top-4 right-4 p-1.5 text-text-secondary hover:text-white hover:bg-white/10 transition-colors z-10 rounded-none border border-transparent hover:border-white"
+                    aria-label="Close welcome guide"
                 >
                     <span className="material-symbols-outlined text-[20px]">close</span>
                 </button>
@@ -131,6 +131,8 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ onClose }) => {
                             <button
                                 key={index}
                                 onClick={() => setCurrentSlide(index)}
+                                aria-label={`Go to slide ${index + 1}: ${features[index].title}`}
+                                aria-pressed={currentSlide === index}
                                 className={`h-1.5 transition-all duration-300 rounded-none ${currentSlide === index
                                     ? 'w-8 bg-primary'
                                     : 'w-2 bg-border-default hover:bg-white'
@@ -175,30 +177,6 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({ onClose }) => {
             </div>
         </div>
     );
-};
-
-// Hook to check if welcome should be shown
-export const useWelcomeModal = () => {
-    const [showWelcome, setShowWelcome] = useState(false);
-
-    useEffect(() => {
-        const hasSeenWelcome = localStorage.getItem(STORAGE_KEY);
-        if (!hasSeenWelcome) {
-            // Small delay to let the app load first
-            const timer = setTimeout(() => setShowWelcome(true), 500);
-            return () => clearTimeout(timer);
-        }
-    }, []);
-
-    const closeWelcome = () => setShowWelcome(false);
-
-    // Reset function for testing
-    const resetWelcome = () => {
-        localStorage.removeItem(STORAGE_KEY);
-        setShowWelcome(true);
-    };
-
-    return { showWelcome, closeWelcome, resetWelcome };
 };
 
 export default WelcomeModal;

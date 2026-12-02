@@ -1,6 +1,6 @@
 """Chat endpoints — regular and multi-repo queries."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel, field_validator
@@ -17,7 +17,12 @@ from app.core.database import (
     UsageLog,
 )
 from app.services.auth import get_optional_user, get_guest_session_id
-from app.api.rate_limiter import check_chat_limit
+from app.core.config import settings
+from app.api.rate_limiter import (
+    enforce_chat_limit,
+    estimate_chat_token_reservation,
+    reserve_provider_tokens,
+)
 from app.api.errors import raise_ai_service_error
 from app.core.utils import generate_github_link
 import app.services.rag_engine as rag_engine
@@ -43,6 +48,21 @@ class ChatRequest(BaseModel):
             raise ValueError("Query too long (max 5000 characters)")
         return v.strip()
 
+    @field_validator("repo_ids")
+    @classmethod
+    def validate_repo_ids(cls, repo_ids: Optional[List[str]]) -> Optional[List[str]]:
+        if repo_ids is None:
+            return None
+        if len(repo_ids) > settings.MAX_REPOS_PER_CHAT:
+            raise ValueError(
+                f"At most {settings.MAX_REPOS_PER_CHAT} repositories can be queried at once"
+            )
+        if any(not repo_id or len(repo_id) > 128 for repo_id in repo_ids):
+            raise ValueError("Repository IDs must contain 1 to 128 characters")
+        if len(set(repo_ids)) != len(repo_ids):
+            raise ValueError("Repository IDs must be unique")
+        return repo_ids
+
     def get_repo_ids(self) -> List[str]:
         if self.repo_ids:
             return self.repo_ids
@@ -53,6 +73,9 @@ class ChatRequest(BaseModel):
 
 class SourceDocument(BaseModel):
     page_content: str
+    source: str = ""
+    start_line: Optional[int] = None
+    end_line: Optional[int] = None
     metadata: dict
     github_link: Optional[str] = None
     repo_name: Optional[str] = None
@@ -67,19 +90,34 @@ class ChatResponse(BaseModel):
 
 
 # -- Helpers --
-def _format_sources(docs: list, repo_url: str) -> List[SourceDocument]:
+def _format_sources(
+    docs: list,
+    repo_url: str,
+    source_revision: Optional[str] = None,
+    repo_id: Optional[str] = None,
+) -> List[SourceDocument]:
     """Convert LangChain documents to API response format."""
     sources = []
     for doc in docs:
         file_path = doc.metadata.get("source", "")
         start_line = doc.metadata.get("start_line", 0)
         end_line = doc.metadata.get("end_line", 0)
+        metadata = dict(doc.metadata)
+        if repo_id:
+            metadata.setdefault("repo_id", repo_id)
         sources.append(
             SourceDocument(
                 page_content=doc.page_content,
-                metadata=doc.metadata,
+                source=file_path,
+                start_line=start_line,
+                end_line=end_line,
+                metadata=metadata,
                 github_link=generate_github_link(
-                    repo_url, file_path, start_line, end_line
+                    repo_url,
+                    file_path,
+                    start_line,
+                    end_line,
+                    doc.metadata.get("source_revision") or source_revision,
                 ),
             )
         )
@@ -135,6 +173,7 @@ async def query_multiple_repos(repos: List[Repository], query: str) -> dict:
 @router.post("/chat", response_model=ChatResponse)
 async def chat(
     request: ChatRequest,
+    connection: Request,
     db: AsyncSession = Depends(get_db),
     user: Optional[User] = Depends(get_optional_user),
     guest_session_id: Optional[str] = Depends(get_guest_session_id),
@@ -142,13 +181,22 @@ async def chat(
     """Generate a chat response using RAG engine."""
     is_guest = user is None
 
-    # Rate limiting
     if user:
-        check_chat_limit(user.organization_id or user.id)
+        budget_principal = user.id
     elif guest_session_id:
-        check_chat_limit(f"guest:{guest_session_id}")
+        budget_principal = f"guest:{guest_session_id}"
     else:
-        logger.info("Anonymous chat request without guest session ID")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Start a guest session or sign in before using chat.",
+        )
+
+    async def enforce_request_chat_limit() -> None:
+        if user:
+            await enforce_chat_limit(user.organization_id or user.id)
+        else:
+            await enforce_chat_limit(f"guest-ip:{connection.client.host}")
+            await enforce_chat_limit(f"guest:{guest_session_id}")
 
     # --- MULTI-REPO MODE ---
     repo_ids = request.get_repo_ids()
@@ -173,6 +221,12 @@ async def chat(
                 detail="None of the requested repositories are available.",
             )
 
+        await enforce_request_chat_limit()
+        await reserve_provider_tokens(
+            budget_principal,
+            "chat",
+            estimate_chat_token_reservation(request.query, [], len(repos)),
+        )
         try:
             multi_result = await query_multiple_repos(repos, request.query)
             return ChatResponse(
@@ -180,6 +234,9 @@ async def chat(
                 source_documents=[
                     SourceDocument(
                         page_content=doc.page_content,
+                        source=doc.metadata.get("source", ""),
+                        start_line=doc.metadata.get("start_line"),
+                        end_line=doc.metadata.get("end_line"),
                         metadata=doc.metadata,
                         github_link=generate_github_link(
                             next(
@@ -193,6 +250,14 @@ async def chat(
                             doc.metadata.get("source", ""),
                             doc.metadata.get("start_line", 0),
                             doc.metadata.get("end_line", 0),
+                            next(
+                                (
+                                    r.source_revision
+                                    for r in repos
+                                    if r.id == doc.metadata.get("repo_id")
+                                ),
+                                None,
+                            ),
                         ),
                         repo_name=doc.metadata.get("repo_name"),
                     )
@@ -213,6 +278,17 @@ async def chat(
                 status_code=400,
                 detail="No repository available. Please ingest a repository first.",
             )
+        if repo.status != "ready":
+            raise HTTPException(
+                status_code=400, detail=f"Repository not ready ({repo.status})."
+            )
+
+        await enforce_request_chat_limit()
+        await reserve_provider_tokens(
+            budget_principal,
+            "chat",
+            estimate_chat_token_reservation(request.query, []),
+        )
 
         chain = rag_engine.get_cached_qa_chain(repo.vector_collection_name)
         if not chain:
@@ -225,7 +301,10 @@ async def chat(
             return ChatResponse(
                 answer=response["answer"],
                 source_documents=_format_sources(
-                    response.get("source_documents", []), repo.url
+                    response.get("source_documents", []),
+                    repo.url,
+                    repo.source_revision,
+                    repo.id,
                 ),
                 session_id=None,
                 is_guest=True,
@@ -246,34 +325,18 @@ async def chat(
         session = result.scalars().first()
         if not session:
             raise HTTPException(status_code=404, detail="Session not found")
+        repo = (
+            await resolve_chat_repo(db, user, None, session.repo_id)
+            if session.repo_id
+            else None
+        )
     else:
-        # Find or auto-select repo
-        repo_id = request.repo_id
-        if not repo_id:
-            active_repo = await resolve_chat_repo(db, user, None, None)
-            if not active_repo:
-                raise HTTPException(
-                    status_code=400,
-                    detail="No active repository found. Please ingest a repository first.",
-                )
-            repo_id = active_repo.id
-
-        session = ChatSession(
-            organization_id=user.organization_id,
-            user_id=user.id,
-            repo_id=repo_id,
-            name=f"Chat {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
-        )
-        db.add(session)
-        await db.commit()
-        await db.refresh(session)
-
-    result = await db.execute(
-        select(Repository).filter(
-            Repository.id == session.repo_id, Repository.user_id == user.id
-        )
-    )
-    repo = result.scalars().first()
+        repo = await resolve_chat_repo(db, user, None, request.repo_id)
+        if not repo and not request.repo_id:
+            raise HTTPException(
+                status_code=400,
+                detail="No active repository found. Please ingest a repository first.",
+            )
     if not repo:
         raise HTTPException(
             status_code=404, detail="Repository not found or access denied"
@@ -282,6 +345,35 @@ async def chat(
         raise HTTPException(
             status_code=400, detail=f"Repository not ready ({repo.status})."
         )
+
+    await enforce_request_chat_limit()
+    recent_msgs = []
+    if session is not None:
+        result = await db.execute(
+            select(ChatMessage)
+            .filter(ChatMessage.session_id == session.id)
+            .order_by(ChatMessage.created_at.desc())
+            .limit(10)
+        )
+        recent_msgs = list(result.scalars().all())
+    await reserve_provider_tokens(
+        budget_principal,
+        "chat",
+        estimate_chat_token_reservation(
+            request.query,
+            [msg.content for msg in reversed(recent_msgs)],
+        ),
+    )
+
+    if session is None:
+        session = ChatSession(
+            organization_id=user.organization_id,
+            user_id=user.id,
+            repo_id=repo.id,
+            name=f"Chat {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}",
+        )
+        db.add(session)
+        await db.flush()
 
     # Save user message + log usage
     user_msg = ChatMessage(session_id=session.id, role="user", content=request.query)
@@ -303,15 +395,6 @@ async def chat(
     if not chain:
         raise HTTPException(status_code=500, detail="Could not load QA chain")
 
-    # Load chat history
-    result = await db.execute(
-        select(ChatMessage)
-        .filter(ChatMessage.session_id == session.id)
-        .order_by(ChatMessage.created_at.desc())
-        .limit(10)
-    )
-    recent_msgs = result.scalars().all()
-
     chain.memory.clear()
     for msg in reversed(recent_msgs):
         if msg.role == "user":
@@ -323,8 +406,17 @@ async def chat(
         response = await rag_engine.invoke_chain_with_retry(
             chain, {"question": request.query}
         )
+        source_documents = _format_sources(
+            response.get("source_documents", []),
+            repo.url,
+            repo.source_revision,
+            repo.id,
+        )
         ai_msg = ChatMessage(
-            session_id=session.id, role="assistant", content=response["answer"]
+            session_id=session.id,
+            role="assistant",
+            content=response["answer"],
+            sources=[source.model_dump() for source in source_documents] or None,
         )
         db.add(ai_msg)
         session.updated_at = datetime.now(timezone.utc)
@@ -332,9 +424,7 @@ async def chat(
 
         return ChatResponse(
             answer=response["answer"],
-            source_documents=_format_sources(
-                response.get("source_documents", []), repo.url
-            ),
+            source_documents=source_documents,
             session_id=session.id,
             is_guest=False,
         )

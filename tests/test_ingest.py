@@ -1,6 +1,6 @@
 # tests/test_ingest.py
 from unittest.mock import patch, MagicMock
-from langchain.schema import Document
+from langchain_core.documents import Document
 import app.services.ingest as ingest
 
 
@@ -40,7 +40,7 @@ def test_load_and_index_repo_clone(mock_repo, tmp_path):
 
     # Mock behavior
     mock_repo_instance = MagicMock()
-    mock_repo_instance.head.commit.hexsha = "abc1234"
+    mock_repo_instance.head.commit.hexsha = "a" * 40
     mock_repo.clone_from.return_value = mock_repo_instance
     mock_repo.return_value = mock_repo_instance
 
@@ -54,6 +54,31 @@ def test_load_and_index_repo_clone(mock_repo, tmp_path):
         mock_repo.clone_from.assert_called()
         assert texts is not None
         assert len(texts) == 1
+        assert texts[0].metadata["source_revision"] == "a" * 40
+
+
+def test_retry_reuses_the_pinned_commit_without_pulling_a_moving_branch(tmp_path):
+    repo_path = tmp_path / "pinned-checkout"
+    repo_path.mkdir()
+    revision = "b" * 40
+    fake_repo = MagicMock()
+    fake_repo.head.commit.hexsha = revision
+
+    with (
+        patch("app.services.ingest.git.Repo", return_value=fake_repo) as repo_factory,
+        patch("app.services.ingest._process_repo_files") as process_files,
+    ):
+        process_files.return_value = [Document(page_content="def answer(): pass")]
+        texts = ingest.load_and_index_repo(
+            "https://github.com/example/repo",
+            str(repo_path),
+            str(tmp_path / "cache.json"),
+            expected_revision=revision,
+        )
+
+    fake_repo.remotes.origin.pull.assert_not_called()
+    repo_factory.clone_from.assert_not_called()
+    assert texts[0].metadata["source_revision"] == revision
 
 
 def test_redact_secrets():

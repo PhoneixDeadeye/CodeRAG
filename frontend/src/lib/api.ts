@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { getGuestSessionId } from './guestSession';
+import { getGuestCredential } from './guestCredential';
 import { logger } from './logger';
 
 const apiOrigin = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || '';
@@ -10,13 +10,10 @@ const api = axios.create({
 });
 
 // Request interceptor to add guest session ID for unauthenticated requests
-api.interceptors.request.use((config) => {
+api.interceptors.request.use(async (config) => {
     // If no Authorization header, add guest session ID
-    if (!config.headers['Authorization']) {
-        const guestId = getGuestSessionId();
-        if (guestId) {
-            config.headers['X-Guest-Session-ID'] = guestId;
-        }
+    if (!config.headers['Authorization'] && /^\/(repos|ingest|chat|files?|diff|symbols|search|analyze-dependencies)(\/|$)/.test(config.url || '')) {
+        config.headers['X-Guest-Session-ID'] = await getGuestCredential(apiOrigin);
     }
     return config;
 });
@@ -59,6 +56,7 @@ export const setAuthToken = (token: string | null) => {
 
 export interface AuthResponse {
     access_token: string;
+    refresh_token: string;
     token_type: string;
 }
 
@@ -72,6 +70,20 @@ export const login = async (email: string, pass: string) => {
 
 export const register = async (email: string, pass: string) => {
     const response = await api.post<AuthResponse>('/auth/register', { email, password: pass });
+    return response.data;
+};
+
+export const refreshAccessToken = async (refreshToken: string) => {
+    const response = await api.post<AuthResponse>('/auth/refresh', {
+        refresh_token: refreshToken,
+    });
+    return response.data;
+};
+
+export const exchangeGitHubCode = async (code: string) => {
+    const response = await api.post<AuthResponse>(
+        `/auth/github/exchange?code=${encodeURIComponent(code)}`,
+    );
     return response.data;
 };
 
@@ -123,11 +135,12 @@ export interface FileContentResponse {
 export interface Repository {
     id: string;
     url: string;
+    source_revision?: string | null;
     name: string;
     chunk_count: number;
     created_at: string;
     updated_at: string;
-    status: 'pending' | 'cloning' | 'indexing' | 'ready' | 'failed' | 're-indexing';
+    status: 'pending' | 'queued' | 'extracting' | 'cloning' | 'indexing' | 'ready' | 'archived' | 'failed' | 'delete_failed' | 'deleting';
 }
 
 export interface ReposResponse {
@@ -199,7 +212,7 @@ export const sendChatMessage = async (query: string, sessionId?: string, repoId?
 // --- SSE Streaming Chat ---
 export interface StreamCallbacks {
     onToken: (token: string) => void;
-    onSources: (sources: any[]) => void;
+    onSources: (sources: SourceDocument[]) => void;
     onSessionId: (sessionId: string) => void;
     onDone: () => void;
     onError: (error: string) => void;
@@ -209,7 +222,8 @@ export const streamChatMessage = async (
     query: string,
     callbacks: StreamCallbacks,
     sessionId?: string,
-    repoId?: string
+    repoId?: string,
+    signal?: AbortSignal,
 ): Promise<void> => {
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -220,15 +234,13 @@ export const streamChatMessage = async (
     if (token) {
         headers['Authorization'] = token as string;
     } else {
-        const guestId = getGuestSessionId();
-        if (guestId) {
-            headers['X-Guest-Session-ID'] = guestId;
-        }
+        headers['X-Guest-Session-ID'] = await getGuestCredential(apiOrigin);
     }
 
     const response = await fetch(`${apiOrigin}/api/v1/chat/stream`, {
         method: 'POST',
         headers,
+        signal,
         body: JSON.stringify({
             query,
             repo_id: repoId,
@@ -336,6 +348,16 @@ export const deleteRepo = async (repoId: string) => {
     return response.data;
 };
 
+export const archiveRepo = async (repoId: string) => {
+    const response = await api.post(`/repos/${repoId}/archive`);
+    return response.data;
+};
+
+export const restoreRepo = async (repoId: string) => {
+    const response = await api.post(`/repos/${repoId}/restore`);
+    return response.data;
+};
+
 // Sessions API
 export const listSessions = async (): Promise<{ sessions: ChatSession[] }> => {
     const response = await api.get('/sessions');
@@ -423,7 +445,8 @@ export interface SearchResponse {
 export const globalSearch = async (
     query: string,
     isRegex: boolean = false,
-    caseSensitive: boolean = false
+    caseSensitive: boolean = false,
+    signal?: AbortSignal,
 ): Promise<SearchResponse> => {
 
 
@@ -431,7 +454,7 @@ export const globalSearch = async (
         query,
         is_regex: isRegex,
         case_sensitive: caseSensitive
-    });
+    }, { signal });
     return response.data;
 };
 

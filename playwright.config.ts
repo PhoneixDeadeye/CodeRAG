@@ -13,8 +13,9 @@ export default defineConfig({
     // Fail build on CI if test.only is left in code
     forbidOnly: !!process.env.CI,
 
-    // Retry failed tests on CI
-    retries: process.env.CI ? 2 : 0,
+    // Do not hide nondeterministic failures behind retries. Keep failure
+    // artifacts so the first failing attempt is actionable.
+    retries: 0,
 
     // Limit parallel workers on CI
     ...(process.env.CI ? { workers: 1 } : {}),
@@ -28,16 +29,22 @@ export default defineConfig({
     // Shared settings for all projects
     use: {
         // Base URL for tests
-        baseURL: 'http://localhost:5173',
+        baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5173',
 
-        // Collect trace on first retry
-        trace: 'on-first-retry',
+        // Map an external test hostname to the local Compose proxy when
+        // production Host validation is enabled.
+        ...(process.env.PLAYWRIGHT_HOST_RESOLVER_RULES
+            ? { launchOptions: { args: [`--host-resolver-rules=${process.env.PLAYWRIGHT_HOST_RESOLVER_RULES}`] } }
+            : {}),
+
+        // Preserve diagnostics on failure without masking flaky behavior.
+        trace: 'retain-on-failure',
 
         // Screenshot on failure
         screenshot: 'only-on-failure',
 
         // Video on failure
-        video: 'on-first-retry',
+        video: 'retain-on-failure',
     },
 
     // Configure projects for major browsers
@@ -61,8 +68,9 @@ export default defineConfig({
         },
     ],
 
-    // Run local dev server before tests
-    webServer: [
+    // External Compose/staging environments can be tested without starting
+    // a second frontend and API process on the same machine.
+    ...(!process.env.E2E_EXTERNAL_SERVERS ? { webServer: [
         {
             command: 'npm run dev',
             cwd: './frontend',
@@ -76,5 +84,5 @@ export default defineConfig({
             reuseExistingServer: !process.env.CI,
             timeout: 120000,
         },
-    ],
+    ] } : {}),
 });

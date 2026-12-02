@@ -6,9 +6,13 @@ Provides WebSocket connections for:
 - Live notifications
 """
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
+from sqlalchemy import select
 from typing import Dict, Set
 import logging
+
+from app.core.database import AsyncSessionLocal, Repository
+from app.services.auth import _get_user_for_token
 
 router = APIRouter(prefix="/api/v1/ws", tags=["websocket"])
 logger = logging.getLogger("CodeRAG")
@@ -22,9 +26,11 @@ class ConnectionManager:
         # Map of repo_id -> set of connected WebSockets
         self.active_connections: Dict[str, Set[WebSocket]] = {}
 
-    async def connect(self, websocket: WebSocket, repo_id: str):
+    async def connect(
+        self, websocket: WebSocket, repo_id: str, subprotocol: str | None = None
+    ):
         """Accept and register a WebSocket connection."""
-        await websocket.accept()
+        await websocket.accept(subprotocol=subprotocol)
         if repo_id not in self.active_connections:
             self.active_connections[repo_id] = set()
         self.active_connections[repo_id].add(websocket)
@@ -69,7 +75,35 @@ async def websocket_ingestion_progress(websocket: WebSocket, repo_id: str):
     - {"type": "complete", "status": "ready"}
     - {"type": "error", "message": "..."}
     """
-    await manager.connect(websocket, repo_id)
+    # Browsers cannot attach arbitrary Authorization headers to a WebSocket
+    # handshake. Browser clients must send protocols ['bearer', accessToken];
+    # non-browser clients may use Authorization: Bearer <token>. Do not put
+    # credentials in the URL because reverse-proxy access logs retain URLs.
+    authorization = websocket.headers.get("authorization", "")
+    token = authorization.removeprefix("Bearer ").strip()
+    accepted_subprotocol = None
+    if not token or token == authorization:
+        protocols = [
+            value.strip()
+            for value in websocket.headers.get("sec-websocket-protocol", "").split(",")
+            if value.strip()
+        ]
+        if len(protocols) == 2 and protocols[0].lower() == "bearer":
+            token = protocols[1]
+            accepted_subprotocol = "bearer"
+    if not token:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    async with AsyncSessionLocal() as db:
+        user = await _get_user_for_token(token, db)
+        repo = await db.scalar(select(Repository).where(Repository.id == repo_id))
+
+    if not user or not user.is_active or not repo or repo.user_id != user.id:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    await manager.connect(websocket, repo_id, accepted_subprotocol)
     try:
         while True:
             # Keep connection alive, wait for client messages

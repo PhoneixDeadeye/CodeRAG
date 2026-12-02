@@ -1,15 +1,11 @@
 repos:
-  # Ruff for fast Python linting
+  # Keep local hooks aligned with the CI quality gate.
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.1.0
+    rev: v0.13.1
     hooks:
-      - id: ruff
+      - id: ruff-check
         args: [--fix]
-
-  # Black for Python formatting
-  - repo: https://github.com/psf/black
-    hooks:
-      - id: black
+      - id: ruff-format
 
   # Trailing whitespace and file fixes
   - repo: https://github.com/pre-commit/pre-commit-hooks

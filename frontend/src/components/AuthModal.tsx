@@ -4,9 +4,9 @@
  * A slide-in modal for login/register that doesn't block the user
  * from using the app. Triggered by persistence-related actions.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { useToast } from './Toast';
+import { useToast } from './toastContext';
 import { validatePassword } from '../lib/passwordPolicy';
 
 interface AuthModalProps {
@@ -26,6 +26,15 @@ export function AuthModal({ isOpen, onClose, defaultTab = 'login', message }: Au
     const [confirmPassword, setConfirmPassword] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState('');
+
+    useEffect(() => {
+        if (!isOpen) return;
+        setActiveTab(defaultTab);
+        setEmail('');
+        setPassword('');
+        setConfirmPassword('');
+        setError('');
+    }, [isOpen, defaultTab]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -74,7 +83,7 @@ export function AuthModal({ isOpen, onClose, defaultTab = 'login', message }: Au
             <div className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
                 <div className="auth-modal-header">
                     <h2 id="modal-title">{activeTab === 'login' ? 'Welcome Back' : 'Create Account'}</h2>
-                    <button className="auth-modal-close" onClick={onClose}>
+                    <button className="auth-modal-close" onClick={onClose} aria-label="Close authentication dialog">
                         <span className="material-symbols-rounded">close</span>
                     </button>
                 </div>
@@ -92,14 +101,18 @@ export function AuthModal({ isOpen, onClose, defaultTab = 'login', message }: Au
                 </div>
 
                 {/* Tabs */}
-                <div className="auth-modal-tabs">
+                <div className="auth-modal-tabs" role="group" aria-label="Authentication options">
                     <button
+                        type="button"
+                        aria-pressed={activeTab === 'login'}
                         className={activeTab === 'login' ? 'active' : ''}
                         onClick={() => { setActiveTab('login'); setError(''); }}
                     >
                         Sign In
                     </button>
                     <button
+                        type="button"
+                        aria-pressed={activeTab === 'register'}
                         className={activeTab === 'register' ? 'active' : ''}
                         onClick={() => { setActiveTab('register'); setError(''); }}
                     >
@@ -107,7 +120,7 @@ export function AuthModal({ isOpen, onClose, defaultTab = 'login', message }: Au
                     </button>
                 </div>
 
-                <form onSubmit={handleSubmit}>
+                <form onSubmit={handleSubmit} aria-label={activeTab === 'login' ? 'Sign in' : 'Create account'}>
                     {error && (
                         <div className="auth-modal-error">
                             <span className="material-symbols-rounded">error</span>
@@ -364,13 +377,12 @@ export function AuthModal({ isOpen, onClose, defaultTab = 'login', message }: Au
                     font-size: 1rem;
                     font-weight: 600;
                     cursor: pointer;
-                    transition: all 0.2s ease;
+                    transition: background-color 0.2s ease;
                     margin-top: 8px;
                 }
 
                 .auth-modal-submit:hover:not(:disabled) {
                     background: var(--accent-teal-hover, #38b2ac);
-                    transform: translateY(-1px);
                 }
 
                 .auth-modal-submit:disabled {

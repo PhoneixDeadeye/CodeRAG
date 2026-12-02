@@ -1,7 +1,6 @@
-import React, { useEffect, useState, createContext, useContext, useCallback } from 'react';
-
-// Toast types
-type ToastType = 'success' | 'error' | 'info' | 'warning';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { ToastContext, type ToastType } from './toastContext';
+import { setToastFunction } from './toastService';
 
 interface Toast {
     id: string;
@@ -10,39 +9,25 @@ interface Toast {
     duration?: number;
 }
 
-interface ToastContextType {
-    addToast: (message: string, type?: ToastType, duration?: number) => void;
-    removeToast: (id: string) => void;
-}
-
-const ToastContext = createContext<ToastContextType | null>(null);
-
-// Hook for using toasts
-export const useToast = () => {
-    const context = useContext(ToastContext);
-    if (!context) {
-        throw new Error('useToast must be used within a ToastProvider');
-    }
-    return context;
-};
-
 // Individual Toast component
 const ToastItem: React.FC<{ toast: Toast; onRemove: (id: string) => void }> = ({ toast, onRemove }) => {
     const [isExiting, setIsExiting] = useState(false);
+    const exitTimer = React.useRef<number | null>(null);
+
+    const dismiss = useCallback(() => {
+        if (exitTimer.current !== null) return;
+        setIsExiting(true);
+        exitTimer.current = window.setTimeout(() => onRemove(toast.id), 300);
+    }, [onRemove, toast.id]);
 
     useEffect(() => {
-        const timer = setTimeout(() => {
-            setIsExiting(true);
-            setTimeout(() => onRemove(toast.id), 300);
-        }, toast.duration || 4000);
+        const timer = window.setTimeout(dismiss, toast.duration ?? 4000);
 
-        return () => clearTimeout(timer);
-    }, [toast.id, toast.duration, onRemove]);
-
-    const handleClose = () => {
-        setIsExiting(true);
-        setTimeout(() => onRemove(toast.id), 300);
-    };
+        return () => {
+            window.clearTimeout(timer);
+            if (exitTimer.current !== null) window.clearTimeout(exitTimer.current);
+        };
+    }, [dismiss, toast.duration]);
 
     const typeConfig = {
         success: {
@@ -93,7 +78,7 @@ const ToastItem: React.FC<{ toast: Toast; onRemove: (id: string) => void }> = ({
                 <p className="text-sm text-white font-medium font-mono leading-snug">{toast.message}</p>
             </div>
             <button
-                onClick={handleClose}
+                onClick={dismiss}
                 className="p-1 -mr-2 -mt-1 text-text-muted hover:text-white transition-colors hover:bg-white/10"
             >
                 <span className="material-symbols-outlined text-[18px]">close</span>
@@ -115,8 +100,15 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setToasts(prev => prev.filter(toast => toast.id !== id));
     }, []);
 
+    const contextValue = useMemo(() => ({ addToast, removeToast }), [addToast, removeToast]);
+
+    useEffect(() => {
+        setToastFunction(addToast);
+        return () => setToastFunction(null);
+    }, [addToast]);
+
     return (
-        <ToastContext.Provider value={{ addToast, removeToast }}>
+        <ToastContext.Provider value={contextValue}>
             {children}
             {/* Toast container - fixed position */}
             <div className="fixed bottom-6 right-6 z-[100] flex flex-col-reverse gap-3 pointer-events-none">
@@ -128,18 +120,4 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             </div>
         </ToastContext.Provider>
     );
-};
-
-// Simple standalone toast function for use outside React components
-let toastFunction: ((message: string, type?: ToastType, duration?: number) => void) | null = null;
-
-export const setToastFunction = (fn: typeof toastFunction) => {
-    toastFunction = fn;
-};
-
-export const toast = {
-    success: (message: string, duration?: number) => toastFunction?.(message, 'success', duration),
-    error: (message: string, duration?: number) => toastFunction?.(message, 'error', duration),
-    warning: (message: string, duration?: number) => toastFunction?.(message, 'warning', duration),
-    info: (message: string, duration?: number) => toastFunction?.(message, 'info', duration),
 };

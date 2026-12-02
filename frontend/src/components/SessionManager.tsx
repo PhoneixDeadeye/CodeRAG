@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { listSessions, deleteSession, type ChatSession } from '../lib/api';
-import { useToast } from './Toast';
+import { useToast } from './toastContext';
 import { useAuth } from '../contexts/AuthContext';
 import { logger } from '../lib/logger';
 

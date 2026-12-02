@@ -10,6 +10,7 @@ import logging
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -65,8 +66,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     - Standard clickjacking, MIME-sniffing, and referrer protections
     """
 
-    # HSTS is enabled when the ENABLE_HSTS env var is truthy (production)
-    ENABLE_HSTS = os.getenv("ENABLE_HSTS", "").lower() in ("1", "true", "yes")
+    # HSTS is enabled only for an explicitly HTTPS-ready deployment.
+    ENABLE_HSTS = settings.ENABLE_HSTS
 
     # CSP can be customised via env; the default is restrictive for an API
     CSP_POLICY = os.getenv(

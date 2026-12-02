@@ -76,7 +76,7 @@ const getFileIcon = (fileName: string) => {
 
 // Custom node component with premium styling
 const FileNode = ({ data }: { data: { label: string; fullPath?: string; isMain: boolean; nodeType?: string; onClick?: () => void } }) => {
-    const IconComponent = data.isMain ? Zap : getFileIcon(data.label);
+    const fileIcon = data.isMain ? null : getFileIcon(data.label);
 
     return (
         <div
@@ -102,7 +102,9 @@ const FileNode = ({ data }: { data: { label: string; fullPath?: string; isMain: 
                             ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
                             : "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20"
                 )}>
-                    <IconComponent className="w-4 h-4" />
+                    {data.isMain
+                        ? <Zap className="w-4 h-4" />
+                        : React.createElement(fileIcon!, { className: 'w-4 h-4' })}
                 </div>
                 <div className="flex flex-col min-w-0">
                     <span className="text-xs font-bold font-mono truncate">{data.label}</span>
@@ -315,7 +317,7 @@ export const DependencyGraph: React.FC<DependencyGraphProps> = ({
                             </div>
                             <div className="space-y-2">
                                 <p className="text-white text-xl font-black tracking-tight">Analyzing Archetype...</p>
-                                <p className="text-text-muted text-xs font-bold uppercase tracking-[0.2em]">Tracing dependencies & references</p>
+                                <p className="text-text-muted text-xs font-bold uppercase tracking-[0.2em]">Tracing dependencies and references</p>
                             </div>
                         </div>
                     </div>

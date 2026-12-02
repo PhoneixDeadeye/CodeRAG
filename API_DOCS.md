@@ -90,6 +90,14 @@ Get authenticated user details.
 
 ## 📦 Repositories
 
+### Archive and restore repository versions
+
+`POST /api/v1/repos/{repo_id}/archive` moves a ready account-owned version to `archived` while retaining its source checkout, vector collection, and chat history. Archived versions cannot be selected for new chats. `POST /api/v1/repos/{repo_id}/restore` verifies the expected source directory, saved chunk manifest, and vector count before returning the version to `ready`. Both operations return `404` for a version outside the current account and `409` when the transition or integrity check cannot be completed.
+
+`DELETE /api/v1/repos/{repo_id}` permanently removes the account-owned version, vector/sparse indexes, source checkout, and conversations. The web UI requires a second confirmation before this irreversible action.
+
+The repository list includes `source_revision`, the immutable Git commit indexed for that version. A forced re-index creates a new repository ID and keeps the previous version available until the new one succeeds; select versions by ID because multiple versions can share the same URL.
+
 ### List Repositories
 
 **GET** `/api/v1/repos`
@@ -115,15 +123,18 @@ List all repositories for the authenticated user.
 ```
 
 **Status values:**
-- `pending` - Queued for ingestion
+- `pending` - Persisted and waiting for broker dispatch/retry
+- `queued` - Published to the ingestion broker
 - `cloning` - Cloning repository
 - `indexing` - Creating embeddings
 - `ready` - Available for queries
 - `failed` - Ingestion failed
+- `deleting` / `delete_failed` - Cleanup in progress / cleanup needs retry
+- `extracting` - ZIP upload is being unpacked
 
 ### Ingest Repository
 
-**POST** `/api/v1/repos/ingest`
+**POST** `/api/v1/ingest`
 
 Clone and index a GitHub repository.
 
@@ -137,15 +148,23 @@ Clone and index a GitHub repository.
 }
 ```
 
-**Response:** `202 Accepted`
+**Response:** `200 OK`
 ```json
 {
-  "message": "Repository ingestion started",
+  "status": "success",
+  "message": "Ingestion started",
   "repo_id": "uuid",
-  "job_id": "job-uuid",
-  "status": "cloning"
+  "is_guest": false
 }
 ```
+
+If the broker is unavailable, the row remains persisted in `pending` and the response message is `Ingestion queued for retry`. Supplying `force_reindex: true` creates a new repository ID so the existing index remains available until the new index is verified.
+
+### Upload a repository ZIP
+
+**POST** `/api/v1/repos/upload` (authenticated account required; multipart field `file`)
+
+Compressed uploads are limited to 100 MiB. Expanded archives are limited by `MAX_REPO_CHECKOUT_BYTES` (64 MiB by default) and `MAX_REPO_CHECKOUT_ENTRIES` (10,000 by default). ZIP path traversal and symbolic-link entries are rejected. The repository is saved before broker dispatch, so the response can indicate that processing is queued for retry.
 
 ### Get Repository Details
 
@@ -226,6 +245,8 @@ Send a question and get an AI-powered answer.
   "is_guest": false
 }
 ```
+
+GitHub citations are pinned to the exact 40-character commit indexed for that repository (`/blob/<commit>/...`). ZIP uploads and older repository rows without a recorded Git commit do not receive an external GitHub link. A retry of an ingestion job reuses its pinned checkout instead of pulling a newer branch revision.
 
 ### Streaming Chat
 

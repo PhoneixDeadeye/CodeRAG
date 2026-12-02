@@ -1,4 +1,6 @@
 import pytest
+import os
+from uuid import uuid4
 from unittest.mock import MagicMock, patch
 from qdrant_client import QdrantClient
 from app.services import rag_engine, ingest
@@ -33,7 +35,7 @@ class MockLLM(LLM):
 
 
 @pytest.fixture
-def mock_dependencies():
+def mock_dependencies(tmp_path):
     import importlib
 
     importlib.reload(rag_engine)
@@ -49,10 +51,62 @@ def mock_dependencies():
         patch("app.services.rag_engine.get_llm", return_value=MockLLM()),
         patch(
             "app.services.rag_engine.get_qdrant_client",
-            return_value=QdrantClient(":memory:"),
+            return_value=(
+                QdrantClient(url=os.environ["CODERAG_TEST_QDRANT_URL"])
+                if os.getenv("CODERAG_TEST_QDRANT_URL")
+                else QdrantClient(":memory:")
+            ),
         ),
+        patch("app.services.rag_engine.get_cross_encoder", return_value=None),
+        patch.object(rag_engine.settings, "DATA_DIR", str(tmp_path)),
     ):
         yield
+
+
+async def test_guest_retrieval_returns_only_its_own_chunks(
+    client, db_session, mock_dependencies
+):
+    from app.core.database import Repository
+    from langchain_core.documents import Document
+
+    vectors = rag_engine.get_qdrant_client()
+    created = []
+    try:
+        owners = []
+        for label in ("alpha", "beta"):
+            token = (await client.post("/api/v1/guest/sessions")).json()["token"]
+            header = {"X-Guest-Session-ID": token}
+            with patch("app.api.routers.repos._start_background_ingestion"):
+                result = await client.post(
+                    "/api/v1/ingest",
+                    headers=header,
+                    json={"repo_url": "https://github.com/example/repo"},
+                )
+            repo = await db_session.get(Repository, result.json()["repo_id"])
+            marker = f"unique_{label}_{uuid4().hex}"
+            created.append(repo.id)
+            rag_engine.create_vector_db(
+                [Document(page_content=marker, metadata={"source": "fixture.py"})],
+                repo.id,
+            )
+            repo.status = "ready"
+            await db_session.commit()
+            owners.append((header, repo.id, marker))
+        for header, rid, marker in owners:
+            answer = await client.post(
+                "/api/v1/chat",
+                headers=header,
+                json={"query": "What does fixture.py contain?", "repo_id": rid},
+            )
+            assert answer.status_code == 200
+            assert {
+                doc["page_content"] for doc in answer.json()["source_documents"]
+            } == {marker}
+    finally:
+        for rid in created:
+            if vectors.collection_exists(rid):
+                vectors.delete_collection(rid)
+            rag_engine.clear_qa_chain_cache(rid)
 
 
 def test_rag_ingest_and_query(tmp_path, mock_dependencies):

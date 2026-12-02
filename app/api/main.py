@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.middleware.gzip import GZipMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 # Internal Modules
 from app.core.config import settings
@@ -106,6 +107,7 @@ def read_root():
 
 
 @app.get("/health")
+@app.get("/healthz")
 async def health_check():
     """Health check endpoint for monitoring and load balancers."""
     return {
@@ -116,6 +118,7 @@ async def health_check():
 
 
 @app.get("/ready")
+@app.get("/readyz")
 async def readiness_check():
     """Readiness probe to verify critical dependencies are reachable."""
     from sqlalchemy import text
@@ -155,6 +158,12 @@ async def readiness_check():
         checks["qdrant"] = f"error:{type(exc).__name__}"
 
     is_ready = all(value == "ok" for value in checks.values())
+    if settings.ENV == "production":
+        from app.services.llm_config import check_ai_service_health
+
+        model = await check_ai_service_health()
+        checks["models"] = model["status"]
+        is_ready = is_ready and model["status"] == "healthy"
     body = {
         "status": "ready" if is_ready else "degraded",
         "checks": checks,
@@ -209,6 +218,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# The backend is private in the Compose topology.  When deployed publicly,
+# reject spoofed Host headers at the application boundary as defense in depth.
+if settings.ENV == "production":
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.TRUSTED_HOSTS)
 
 # Add GZip compression for responses > 500 bytes
 app.add_middleware(GZipMiddleware, minimum_size=500)

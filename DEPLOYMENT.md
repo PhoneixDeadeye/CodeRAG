@@ -1,434 +1,133 @@
-# 🚀 CodeRAG Production Deployment Guide
+# Production deployment guide
 
-This guide covers deploying CodeRAG to production environments with best practices for security, performance, and reliability.
+CodeRAG is deployed as a single-host Compose stack: the React/Nginx frontend, FastAPI API, Celery worker and beat process, PostgreSQL, Redis, and Qdrant. Only the frontend is published, and it is bound to `127.0.0.1:5173`; a TLS reverse proxy is required in front of it.
 
-## 📋 Prerequisites
+## Before you deploy
 
-- Docker & Docker Compose (v20.10+)
-- Google Cloud Platform account (for Gemini API)
-- Domain name (optional, for HTTPS)
-- Minimum 4GB RAM, 2 CPU cores, 20GB storage
+- Use a supported Linux host with Docker Engine and Docker Compose v2, at least 4 vCPU, 8 GB RAM, and persistent disk for PostgreSQL, Qdrant, and repository data.
+- Point a DNS name such as `app.example.com` at the server and obtain a TLS certificate.
+- Create a GitHub OAuth App only if GitHub sign-in/private repository access is needed. Its callback URL must be exactly `https://app.example.com/api/v1/auth/github/callback`.
+- Do not publish ports for PostgreSQL, Redis, Qdrant, or the API. They are intentionally private Compose services.
 
-## 🔧 Environment Configuration
+## Create the production environment file
 
-### 1. Create Production Environment File
+Copy `.env.example` to a file outside source control, for example `.env.production`. Never commit it. Use generated values, not the example placeholders.
 
-Create `.env.production` in the project root:
+```dotenv
+ENV=production
+ENABLE_HSTS=true
 
-```bash
-# === REQUIRED SETTINGS ===
+FRONTEND_URL=https://app.example.com
+CORS_ORIGINS=https://app.example.com
+TRUSTED_HOSTS=app.example.com
 
-# Google Gemini API Key (Get from https://aistudio.google.com/app/apikey)
-GOOGLE_API_KEY=your_actual_api_key_here
+SECRET_KEY=replace_with_a_real_32_plus_character_random_value
+POSTGRES_USER=coderag
+POSTGRES_PASSWORD=replace_with_a_unique_url_safe_password
+POSTGRES_DB=coderag
 
-# Secret key for JWT tokens (Generate with: python -c "import secrets; print(secrets.token_urlsafe(32))")
-SECRET_KEY=your_secure_random_secret_key_here
-
-# === OPTIONAL SETTINGS ===
-
-# CORS Origins (comma-separated, include your domain)
-CORS_ORIGINS=https://your-domain.com,https://www.your-domain.com
-
-# Database URL (default: SQLite, for production consider PostgreSQL)
-# SQL_ALCHEMY_DATABASE_URL=postgresql://user:password@postgres:5432/coderag
-
-# Rate Limits
-CHAT_RATE_LIMIT=50
+DEFAULT_LLM_PROVIDER=gemini
+CHAT_MODEL=gemini-3.5-flash-lite
+EMBEDDING_MODEL=gemini-embedding-001
+JUDGE_MODEL=gemini-3.5-flash-lite
+GOOGLE_API_KEY=replace_with_a_real_google_key
+CHAT_RATE_LIMIT=10
 INGEST_RATE_LIMIT=5
+MAX_REPOS_PER_CHAT=5
+MAX_REPO_CHECKOUT_BYTES=67108864
+MAX_REPO_CHECKOUT_ENTRIES=10000
+MAX_CHAT_OUTPUT_TOKENS=1024
+MAX_REPO_EMBEDDING_TOKENS=250000
+MAX_PROVIDER_ATTEMPTS=3
+MAX_INGESTION_TASK_RETRIES=3
+TENANT_DAILY_CHAT_TOKENS=500000
+GLOBAL_DAILY_CHAT_TOKENS=5000000
+TENANT_DAILY_EMBEDDING_TOKENS=10000000
+GLOBAL_DAILY_EMBEDDING_TOKENS=100000000
 
-# Logging
-LOG_LEVEL=INFO
-
-# API URL for frontend
-VITE_API_URL=https://your-domain.com/api
+# Leave both blank when GitHub OAuth is not used.
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+GITHUB_REDIRECT_URI=https://app.example.com/api/v1/auth/github/callback
 ```
 
-### 2. Security Checklist
+The daily token settings are conservative estimated reservations per account/guest plus a global ceiling. They are not a dollar-spend guarantee; set provider-side spending limits and tune these values to the selected model's pricing.
 
-- [ ] **Replace SECRET_KEY** with a cryptographically secure random string
-- [ ] **Set GOOGLE_API_KEY** from your Google Cloud project
-- [ ] **Configure CORS_ORIGINS** to only include your production domain(s)
-- [ ] **Never commit** `.env` or `.env.production` to version control
-- [ ] **Enable HTTPS** using a reverse proxy (see below)
-- [ ] **Set up firewall rules** to restrict access to port 8000
-
-## 🐳 Docker Deployment
-
-### Option 1: Docker Compose (Recommended for Single Server)
+Generate secrets without punctuation that would need URL encoding in a database URL:
 
 ```bash
-# Build and start services
-docker-compose --env-file .env.production up -d --build
-
-# Check logs
-docker-compose logs -f backend
-
-# Scale workers if needed
-docker-compose up -d --scale backend=3
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-### Option 2: Docker Run (Manual)
+For OpenAI or Anthropic, set `DEFAULT_LLM_PROVIDER` to `openai` or `anthropic` and supply its matching key. `GOOGLE_API_KEY` remains required because the retrieval index uses Gemini embeddings. At production startup the API rejects non-HTTPS browser origins, wildcards, local host names, placeholder keys, a missing active-provider key, and missing HSTS. This is deliberate: correct the environment rather than weakening those checks.
+
+## Deploy
 
 ```bash
-# Build image
-docker build -t coderag:latest .
-
-# Run container
-docker run -d \
-  --name coderag-backend \
-  -p 8000:8000 \
-  -v $(pwd)/data:/app/data \
-  --env-file .env.production \
-  --restart unless-stopped \
-  coderag:latest
+docker compose --env-file .env.production pull postgres redis qdrant
+docker compose --env-file .env.production up --build -d
+docker compose --env-file .env.production ps
+docker compose --env-file .env.production logs --tail=100 backend migrate celery-worker
 ```
 
-### Frontend Deployment
+The `migrate` job runs Alembic before API/worker services start. Do not run multiple Compose projects against the same database during a release. Production readiness checks the configured provider through its model metadata API. For a private deterministic smoke run, set DEFAULT_LLM_PROVIDER=fake, CHAT_MODEL=deterministic-chat-v1 and ALLOW_FAKE_PROVIDER=true, and clear all provider keys. See [the model lifecycle decision](docs/adr/0003-model-lifecycle.md) for the re-index and model-change procedure.
 
-```bash
-# Build production frontend
-cd frontend
-npm run build
+> **Existing Qdrant data:** this release aligns the Qdrant server and Python client on the 1.20 line. A fresh deployment can start directly. If you have a volume created by the older 1.8 image, do not jump directly to this image: Qdrant guarantees only consecutive minor-version upgrades and does not support downgrades. Rebuild the index from source repositories or perform staged upgrades from a verified backup first.
 
-# Serve with nginx or deploy dist/ to CDN
-```
+## Terminate TLS at the host
 
-## 🌐 Reverse Proxy Setup (HTTPS)
+The Compose frontend listens only on `127.0.0.1:5173`. Configure Caddy, Nginx, a cloud load balancer, or an equivalent TLS terminator to forward the public site to that address. It must preserve `Host`, `X-Forwarded-For`, and `X-Forwarded-Proto`.
 
-### Nginx Configuration
+Example Caddyfile:
 
-Create `/etc/nginx/sites-available/coderag`:
-
-```nginx
-server {
-    listen 80;
-    server_name your-domain.com;
-    
-    # Redirect to HTTPS
-    return 301 https://$server_name$request_uri;
-}
-
-server {
-    listen 443 ssl http2;
-    server_name your-domain.com;
-    
-    # SSL Certificate (use Certbot for Let's Encrypt)
-    ssl_certificate /etc/letsencrypt/live/your-domain.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/your-domain.com/privkey.pem;
-    
-    # Security headers
-    add_header X-Frame-Options "SAMEORIGIN" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header X-XSS-Protection "1; mode=block" always;
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-    
-    # Frontend
-    location / {
-        root /var/www/coderag/frontend/dist;
-        try_files $uri $uri/ /index.html;
-    }
-    
-    # Backend API
-    location /api/ {
-        proxy_pass http://localhost:8000/api/;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_cache_bypass $http_upgrade;
-        
-        # Timeouts for long-running operations
-        proxy_connect_timeout 60s;
-        proxy_send_timeout 60s;
-        proxy_read_timeout 300s;
-    }
-    
-    # WebSocket support
-    location /api/v1/ws {
-        proxy_pass http://localhost:8000/api/v1/ws;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "Upgrade";
-        proxy_set_header Host $host;
-    }
-    
-    # Metrics endpoint (restrict access)
-    location /metrics {
-        proxy_pass http://localhost:8000/metrics;
-        allow 127.0.0.1;
-        deny all;
-    }
+```caddy
+app.example.com {
+    reverse_proxy 127.0.0.1:5173
 }
 ```
 
-Enable and reload:
-```bash
-sudo ln -s /etc/nginx/sites-available/coderag /etc/nginx/sites-enabled/
-sudo nginx -t
-sudo systemctl reload nginx
-```
+Caddy obtains and renews certificates automatically when DNS and ports 80/443 are reachable. If using another proxy, redirect port 80 to HTTPS and allow only ports 80/443 through the host firewall. Do not make port 5173 publicly reachable.
 
-### SSL Certificate with Let's Encrypt
+## Validate the release
+
+Run this from an Internet-connected machine after DNS and TLS are live:
 
 ```bash
-# Install Certbot
-sudo apt-get install certbot python3-certbot-nginx
-
-# Obtain certificate
-sudo certbot --nginx -d your-domain.com
-
-# Auto-renewal (cron already set up by certbot)
-sudo certbot renew --dry-run
+python3 scripts/verify_deployment.py --url https://app.example.com
 ```
 
-## 📊 Monitoring & Observability
+It checks the public health endpoint and browser security headers. The container runs `python -m app.core.probe /readyz` against loopback with the Host from FRONTEND_URL. Include that hostname in TRUSTED_HOSTS. Readiness checks PostgreSQL, Redis and Qdrant. The reverse proxy forwards the original Host to /healthz and /readyz. The /health and /ready aliases remain available. DEBUG must be false in production.
 
-### Prometheus Metrics
+Then manually verify these user paths:
 
-CodeRAG exposes metrics at `/metrics` endpoint:
+1. Register, log in, refresh the page, and log out.
+2. Ingest a small public repository and wait for its background job to complete.
+3. Ask a question, inspect cited source links, and test streamed answers.
+4. If enabled, complete GitHub sign-in and confirm private-repository linking.
 
-```yaml
-# prometheus.yml
-scrape_configs:
-  - job_name: 'coderag'
-    static_configs:
-      - targets: ['localhost:8000']
-    metrics_path: /metrics
-```
+## Operating the service
 
-Key metrics:
-- `http_requests_total` - Total API requests
-- `http_request_duration_seconds` - Request latency
-- `llm_invocation_duration_seconds` - LLM response time
-- `embeddings_generated_total` - Embedding operations
-
-### Health Checks
+Useful commands:
 
 ```bash
-# Backend health
-curl http://localhost:8000/health
-
-# Response: {"status":"healthy","version":"3.0","service":"CodeRAG SaaS API"}
+docker compose --env-file .env.production logs -f --tail=200 backend celery-worker
+docker compose --env-file .env.production ps
+docker compose --env-file .env.production exec postgres pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" > coderag-$(date +%F).sql
 ```
 
-### Log Management
+Back up PostgreSQL daily, and back up the Docker volumes `postgres_data`, `qdrant_data`, and `data` together. A database-only restore is insufficient because Qdrant vectors and ingestion artifacts live in separate volumes. Test a restore before relying on a backup policy.
 
-Logs are written to stdout/stderr. Collect with:
+Monitor `/health` through your load balancer, container health status, worker queue latency, database storage, and error reporting. `/metrics` is intentionally not proxied by the frontend; scrape it only from a private monitoring network if you publish it separately.
 
-```bash
-# Docker logs
-docker-compose logs -f --tail=100 backend
+## Upgrade and rollback
 
-# Or use a log aggregator (e.g., ELK Stack, Loki)
-```
+1. Take a verified backup.
+2. Pull the desired source/image revision and run the deploy command above.
+3. Watch `migrate` and `backend` logs until all services are healthy.
+4. Run the public verification command and smoke test the key user paths.
 
-## 🔒 Security Hardening
+Database migrations are forward-only by default. Roll back application code only after confirming that the previous version supports the upgraded schema; otherwise restore the coordinated PostgreSQL/Qdrant/data backup in a maintenance window.
 
-### 1. Rate Limiting
+## Release gates
 
-Already implemented in code. Adjust limits in `.env`:
-```bash
-CHAT_RATE_LIMIT=50  # requests per minute per user
-INGEST_RATE_LIMIT=5  # ingestions per hour per user
-```
-
-### 2. Secret Scanning
-
-Enable secret scanning in ingestion (already implemented):
-- Redacts API keys, passwords, tokens before indexing
-- Patterns defined in `app/services/ingest.py`
-
-### 3. Input Validation
-
-All endpoints validate inputs using Pydantic models:
-- Max query length: 5000 chars
-- Max file size: 10MB
-- GitHub URL validation (prevents SSRF)
-
-### 4. Database Backup
-
-SQLite (default):
-```bash
-# Backup
-cp coderag.db coderag.db.backup
-
-# Automated backups (cron)
-0 2 * * * cp /path/to/coderag.db /backup/coderag.$(date +\%Y\%m\%d).db
-```
-
-PostgreSQL (recommended for production):
-```bash
-# Backup
-pg_dump coderag > backup.sql
-
-# Restore
-psql coderag < backup.sql
-```
-
-## 🚀 Cloud Deployment Options
-
-### AWS EC2
-
-1. Launch EC2 instance (t3.medium or larger)
-2. Install Docker & Docker Compose
-3. Clone repository
-4. Configure `.env.production`
-5. Run `docker-compose up -d`
-6. Set up Elastic IP and Route53 DNS
-7. Configure Security Groups (allow 80, 443)
-
-### Google Cloud Run
-
-```bash
-# Build and push image
-gcloud builds submit --tag gcr.io/PROJECT_ID/coderag
-
-# Deploy
-gcloud run deploy coderag \
-  --image gcr.io/PROJECT_ID/coderag \
-  --platform managed \
-  --region us-central1 \
-  --allow-unauthenticated \
-  --set-env-vars GOOGLE_API_KEY=xxx,SECRET_KEY=xxx
-```
-
-### DigitalOcean App Platform
-
-1. Connect GitHub repository
-2. Configure environment variables in dashboard
-3. Deploy with auto-scaling and managed databases
-
-## 📈 Performance Optimization
-
-### 1. Vector DB Optimization
-
-```python
-# Already implemented in code:
-# - QA chain caching (1-hour TTL)
-# - Batch embedding processing
-# - Hybrid retrieval (BM25 + FAISS)
-```
-
-### 2. Worker Scaling
-
-```bash
-# Increase background workers
-# Edit docker-compose.yml:
-environment:
-  - MAX_WORKERS=6  # Default: 3
-```
-
-### 3. Database Connection Pooling
-
-For PostgreSQL, configure pool size:
-```python
-# In app/core/database.py (already optimized for SQLite)
-engine = create_engine(
-    DATABASE_URL,
-    pool_size=10,
-    max_overflow=20
-)
-```
-
-## 🔄 Updates & Maintenance
-
-### Update Application
-
-```bash
-# Pull latest code
-git pull origin main
-
-# Rebuild containers
-docker-compose down
-docker-compose up -d --build
-
-# Check logs
-docker-compose logs -f backend
-```
-
-### Database Migrations
-
-```bash
-# If using Alembic (not currently configured)
-alembic upgrade head
-```
-
-### Cleanup Old Jobs
-
-```bash
-# Worker automatically cleans jobs older than 24 hours
-# Manual cleanup if needed:
-curl -X POST http://localhost:8000/api/v1/admin/cleanup
-```
-
-## 🐛 Troubleshooting
-
-### Container won't start
-```bash
-# Check logs
-docker-compose logs backend
-
-# Common issues:
-# - Missing GOOGLE_API_KEY
-# - Port 8000 already in use
-# - Insufficient memory
-```
-
-### Out of memory
-```bash
-# Increase Docker memory limit (Docker Desktop)
-# Or add swap on Linux:
-sudo fallocate -l 4G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile
-```
-
-### Slow ingestion
-```bash
-# Check API quota limits
-# Reduce EMBEDDING_BATCH_SIZE in app/services/rag_engine.py
-# Increase EMBEDDING_BATCH_DELAY for rate limiting
-```
-
-## 📞 Support
-
-For issues or questions:
-- GitHub Issues: https://github.com/yourusername/coderag/issues
-- Documentation: See README.md
-- API Docs: http://localhost:8000/docs
-
-## 📝 Production Checklist
-
-Before going live:
-
-- [ ] Set strong SECRET_KEY
-- [ ] Configure CORS_ORIGINS for your domain
-- [ ] Enable HTTPS with valid SSL certificate
-- [ ] Set up database backups
-- [ ] Configure monitoring (Prometheus + Grafana)
-- [ ] Set up log aggregation
-- [ ] Test health checks and auto-restart
-- [ ] Configure rate limiting appropriately
-- [ ] Review and test all API endpoints
-- [ ] Perform load testing
-- [ ] Set up alerting for errors/downtime
-- [ ] Document incident response procedures
-- [ ] Enable automated backups
-- [ ] Test disaster recovery procedures
-
-## 🎉 Launch!
-
-Once everything is configured and tested:
-
-```bash
-docker-compose --env-file .env.production up -d
-
-# Verify
-curl https://your-domain.com/health
-```
-
-Your CodeRAG instance is now live! 🚀
+GitHub Actions runs backend lint/format/tests, frontend lint/tests/build and dependency audit, Compose validation, image builds, and a Python dependency audit on every push and pull request. Treat a failed gate as a release blocker.

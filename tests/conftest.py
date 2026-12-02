@@ -1,6 +1,7 @@
 import pytest
 import pytest_asyncio
 import asyncio
+import os
 from typing import Generator, AsyncGenerator
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
@@ -8,7 +9,12 @@ from sqlalchemy.pool import StaticPool
 
 from app.api.main import app
 from app.core.database import get_db, Base
-from app.api.rate_limiter import login_limiter, chat_limiter, ingest_limiter
+from app.api.rate_limiter import (
+    chat_limiter,
+    ingest_limiter,
+    login_limiter,
+    provider_token_budget,
+)
 
 
 # --- Pytest Asyncio Configuration ---
@@ -29,6 +35,7 @@ async def clear_rate_limiters():
     login_limiter.requests.clear()
     chat_limiter.requests.clear()
     ingest_limiter.requests.clear()
+    provider_token_budget.clear()
 
 
 # --- Async Database Fixture (In-Memory SQLite) ---
@@ -37,6 +44,28 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     """
     Creates a fresh in-memory SQLite database for each test function.
     """
+    pg_url = os.getenv("CODERAG_TEST_POSTGRES_URL")
+    if pg_url:
+        if not pg_url.startswith("postgresql+asyncpg://"):
+            raise ValueError(
+                "CODERAG_TEST_POSTGRES_URL requires a disposable PostgreSQL database"
+            )
+        engine = create_async_engine(pg_url)
+        try:
+            async with engine.connect() as conn:
+                transaction = await conn.begin()
+                try:
+                    async with AsyncSession(
+                        bind=conn,
+                        join_transaction_mode="create_savepoint",
+                        expire_on_commit=False,
+                    ) as session:
+                        yield session
+                finally:
+                    await transaction.rollback()
+        finally:
+            await engine.dispose()
+        return
     # Use generic SQLite with aiosqlite driver
     # StaticPool is important for in-memory SQLite with async to keep connection open
     engine = create_async_engine(

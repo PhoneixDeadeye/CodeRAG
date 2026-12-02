@@ -54,9 +54,11 @@ async def test_auth_flow(client: AsyncClient):
 async def test_ingest_endpoint(client: AsyncClient):
     """Test ingest endpoint accepts a valid GitHub URL and starts background task."""
     # Mock the background ingestion to avoid actual git clone
+    issued = await client.post("/api/v1/guest/sessions")
     with patch("app.api.routers.repos._start_background_ingestion") as mock_ingest:
         response = await client.post(
             "/api/v1/ingest",
+            headers={"X-Guest-Session-ID": issued.json()["token"]},
             json={
                 "repo_url": "https://github.com/example/repo",
                 "force_reindex": False,
@@ -75,7 +77,8 @@ async def test_ingest_endpoint(client: AsyncClient):
 @pytest.mark.asyncio
 async def test_chat_endpoint(client: AsyncClient):
     """Test chat endpoint with mocked RAG engine."""
-    guest_headers = {"X-Guest-Session-ID": "test-guest-session"}
+    issued = await client.post("/api/v1/guest/sessions")
+    guest_headers = {"X-Guest-Session-ID": issued.json()["token"]}
     with patch("app.services.rag_engine.get_cached_qa_chain") as mock_get_chain:
         mock_chain = MagicMock()
         mock_chain.invoke.return_value = {

@@ -6,7 +6,7 @@ import logging
 logger = logging.getLogger("CodeRAG")
 
 
-def raise_ai_service_error(error: Exception) -> None:
+def ai_service_error_message(error: Exception) -> str:
     """Convert AI service exceptions into user-friendly HTTP errors.
 
     Centralizes error classification for LLM/RAG chain failures,
@@ -25,4 +25,10 @@ def raise_ai_service_error(error: Exception) -> None:
     else:
         detail = "Failed to generate response. Please try again."
 
-    raise HTTPException(status_code=503, detail=detail)
+    return detail
+
+
+def raise_ai_service_error(error: Exception) -> None:
+    raise HTTPException(
+        status_code=503, detail=ai_service_error_message(error)
+    ) from error

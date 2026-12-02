@@ -2,6 +2,7 @@ import { useRef, useMemo } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Float, Line, Stars } from '@react-three/drei'
 import * as THREE from 'three'
+import { seededRandom } from '../../lib/seededRandom'
 
 function ParticleField() {
   const points = useRef<THREE.Points>(null)
@@ -13,12 +14,12 @@ function ParticleField() {
 
     for (let i = 0; i < count; i++) {
       const i3 = i * 3
-      pos[i3] = (Math.random() - 0.5) * 20
-      pos[i3 + 1] = (Math.random() - 0.5) * 20
-      pos[i3 + 2] = (Math.random() - 0.5) * 20
+      pos[i3] = (seededRandom(i * 5) - 0.5) * 20
+      pos[i3 + 1] = (seededRandom(i * 5 + 1) - 0.5) * 20
+      pos[i3 + 2] = (seededRandom(i * 5 + 2) - 0.5) * 20
 
       // Cyan to blue gradient
-      const t = Math.random()
+      const t = seededRandom(i * 5 + 3)
       col[i3] = 0.1 + t * 0.2       // R
       col[i3 + 1] = 0.6 + t * 0.3   // G
       col[i3 + 2] = 0.8 + t * 0.2   // B
@@ -103,14 +104,14 @@ function ConnectingLines() {
     const data = []
     for (let i = 0; i < lineCount; i++) {
       const start = new THREE.Vector3(
-        (Math.random() - 0.5) * 12,
-        (Math.random() - 0.5) * 12,
-        (Math.random() - 0.5) * 12,
+        (seededRandom(i * 6) - 0.5) * 12,
+        (seededRandom(i * 6 + 1) - 0.5) * 12,
+        (seededRandom(i * 6 + 2) - 0.5) * 12,
       )
       const end = new THREE.Vector3(
-        start.x + (Math.random() - 0.5) * 4,
-        start.y + (Math.random() - 0.5) * 4,
-        start.z + (Math.random() - 0.5) * 4,
+        start.x + (seededRandom(i * 6 + 3) - 0.5) * 4,
+        start.y + (seededRandom(i * 6 + 4) - 0.5) * 4,
+        start.z + (seededRandom(i * 6 + 5) - 0.5) * 4,
       )
       data.push({ start, end })
     }

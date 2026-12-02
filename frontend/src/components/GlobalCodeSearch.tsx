@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { globalSearch, type SearchResult } from '../lib/api';
 import { logger } from '../lib/logger';
 
@@ -44,6 +44,16 @@ const getLanguageColor = (lang: string) => {
     }
 };
 
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+interface SearchViewState {
+    query: string;
+    status: 'idle' | 'loading' | 'success' | 'error';
+    results: SearchResult[];
+    searchTime: number;
+    error: string | null;
+}
+
 export const GlobalCodeSearch: React.FC<GlobalCodeSearchProps> = ({
     onResultClick,
     onClose,
@@ -52,51 +62,78 @@ export const GlobalCodeSearch: React.FC<GlobalCodeSearchProps> = ({
     const [isRegex, setIsRegex] = useState(false);
     const [caseSensitive, setCaseSensitive] = useState(false);
     const [wholeWord, setWholeWord] = useState(false);
-    const [sortBy, setSortBy] = useState('relevance');
+    const [sortBy, setSortBy] = useState<'relevance' | 'name'>('relevance');
+    const [searchView, setSearchView] = useState<SearchViewState>({
+        query: '', status: 'idle', results: [], searchTime: 0, error: null,
+    });
+    const searchRequestRef = useRef(0);
+    const debounceTimerRef = useRef<number | null>(null);
 
-    // API state
-    const [results, setResults] = useState<SearchResult[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [searchTime, setSearchTime] = useState<number>(0);
-    const [hasSearched, setHasSearched] = useState(false);
+    const currentView = searchView.query === searchQuery
+        ? searchView
+        : { query: searchQuery, status: 'idle' as const, results: [], searchTime: 0, error: null };
+    const { results, searchTime } = currentView;
+    const loading = currentView.status === 'loading';
+    const error = currentView.status === 'error' ? currentView.error : null;
+    const hasSearched = currentView.status === 'success' || currentView.status === 'error';
+
+    const executeSearch = useCallback(async (
+        query: string,
+        regex: boolean,
+        sensitive: boolean,
+        useWholeWord: boolean,
+        requestId: number,
+    ) => {
+        const effectiveQuery = useWholeWord && !regex ? `\\b${escapeRegex(query)}\\b` : query;
+        const effectiveRegex = regex || useWholeWord;
+        setSearchView({ query, status: 'loading', results: [], searchTime: 0, error: null });
+        const startTime = performance.now();
+
+        try {
+            const response = await globalSearch(effectiveQuery, effectiveRegex, sensitive);
+            if (requestId !== searchRequestRef.current) return;
+            setSearchView({
+                query,
+                status: 'success',
+                results: response.results ?? [],
+                searchTime: (performance.now() - startTime) / 1000,
+                error: null,
+            });
+        } catch (err: unknown) {
+            if (requestId !== searchRequestRef.current) return;
+            logger.error('Search failed:', err);
+            const apiError = err as { response?: { data?: { detail?: string } } };
+            setSearchView({
+                query,
+                status: 'error',
+                results: [],
+                searchTime: 0,
+                error: apiError.response?.data?.detail || 'Search failed. Please try again.',
+            });
+        }
+    }, []);
 
     // Debounced search
     useEffect(() => {
-        if (!searchQuery.trim()) {
-            setResults([]);
-            setHasSearched(false);
-            return;
-        }
+        const requestId = ++searchRequestRef.current;
+        if (!searchQuery.trim()) return;
 
-        const timeoutId = setTimeout(async () => {
-            setLoading(true);
-            setError(null);
-            const startTime = performance.now();
-
-            try {
-                const response = await globalSearch(searchQuery, isRegex, caseSensitive);
-                setResults(response.results);
-                setSearchTime((performance.now() - startTime) / 1000);
-                setHasSearched(true);
-            } catch (err: unknown) {
-                logger.error('Search failed:', err);
-                const error = err as { response?: { data?: { detail?: string } } };
-                setError(error.response?.data?.detail || 'Search failed. Please try again.');
-                setResults([]);
-            } finally {
-                setLoading(false);
-            }
+        const timeoutId = window.setTimeout(() => {
+            if (debounceTimerRef.current === timeoutId) debounceTimerRef.current = null;
+            void executeSearch(searchQuery, isRegex, caseSensitive, wholeWord, requestId);
         }, 300);
+        debounceTimerRef.current = timeoutId;
 
-        return () => clearTimeout(timeoutId);
-    }, [searchQuery, isRegex, caseSensitive]);
+        return () => {
+            window.clearTimeout(timeoutId);
+            if (debounceTimerRef.current === timeoutId) debounceTimerRef.current = null;
+        };
+    }, [searchQuery, isRegex, caseSensitive, wholeWord, executeSearch]);
 
-    // Extract unique file paths for display
-    const uniqueFiles = useMemo(() => {
-        const files = new Set(results.map(r => r.file_path));
-        return files.size;
-    }, [results]);
+    useEffect(() => () => {
+        searchRequestRef.current += 1;
+        if (debounceTimerRef.current !== null) window.clearTimeout(debounceTimerRef.current);
+    }, []);
 
     // Dynamic filter options based on results
     const repoFilters = useMemo(() => {
@@ -146,29 +183,27 @@ export const GlobalCodeSearch: React.FC<GlobalCodeSearchProps> = ({
             filtered = filtered.filter(r => selectedLangs.has(getLanguageFromPath(r.file_path)));
         }
 
+        if (sortBy === 'name') {
+            return [...filtered].sort((left, right) =>
+                left.file_path.localeCompare(right.file_path) || left.line_number - right.line_number
+            );
+        }
         return filtered;
-    }, [results, selectedRepos, selectedLangs]);
+    }, [results, selectedRepos, selectedLangs, sortBy]);
+
+    const uniqueFiles = useMemo(() => {
+        return new Set(filteredResults.map(result => result.file_path)).size;
+    }, [filteredResults]);
 
     const handleSearch = useCallback(async () => {
         if (!searchQuery.trim()) return;
-
-        setLoading(true);
-        setError(null);
-        const startTime = performance.now();
-
-        try {
-            const response = await globalSearch(searchQuery, isRegex, caseSensitive);
-            setResults(response.results);
-            setSearchTime((performance.now() - startTime) / 1000);
-            setHasSearched(true);
-        } catch (err: unknown) {
-            const error = err as { response?: { data?: { detail?: string } } };
-            setError(error.response?.data?.detail || 'Search failed. Please try again.');
-            setResults([]);
-        } finally {
-            setLoading(false);
+        if (debounceTimerRef.current !== null) {
+            window.clearTimeout(debounceTimerRef.current);
+            debounceTimerRef.current = null;
         }
-    }, [searchQuery, isRegex, caseSensitive]);
+        const requestId = ++searchRequestRef.current;
+        void executeSearch(searchQuery, isRegex, caseSensitive, wholeWord, requestId);
+    }, [searchQuery, isRegex, caseSensitive, wholeWord, executeSearch]);
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter') {
@@ -286,6 +321,7 @@ export const GlobalCodeSearch: React.FC<GlobalCodeSearchProps> = ({
                                 <button
                                     onClick={handleSearch}
                                     disabled={loading || !searchQuery.trim()}
+                                    aria-label="Search codebase"
                                     className="bg-primary hover:bg-blue-600 text-white p-2 rounded-lg transition-colors disabled:opacity-50"
                                 >
                                     {loading ? (
@@ -300,26 +336,48 @@ export const GlobalCodeSearch: React.FC<GlobalCodeSearchProps> = ({
                         {/* Search Option Chips */}
                         <div className="flex flex-wrap items-center gap-3">
                             <label
-                                onClick={() => setIsRegex(!isRegex)}
-                                className={`inline-flex cursor-pointer select-none items-center gap-2 rounded-lg border px-3 py-1.5 transition-colors ${isRegex ? 'border-primary bg-primary/10 text-primary' : 'border-slate-700 bg-[#1a202c] text-slate-300 hover:bg-[#232b3a]'
+                                className={`inline-flex cursor-pointer select-none items-center gap-2 rounded-lg border px-3 py-1.5 transition-colors focus-within:ring-2 focus-within:ring-primary/50 ${isRegex ? 'border-primary bg-primary/10 text-primary' : 'border-slate-700 bg-[#1a202c] text-slate-300 hover:bg-[#232b3a]'
                                     }`}
                             >
+                                <input
+                                    type="checkbox"
+                                    aria-label="Regex"
+                                    checked={isRegex}
+                                    onChange={(event) => {
+                                        setIsRegex(event.target.checked);
+                                        if (event.target.checked) setWholeWord(false);
+                                    }}
+                                    className="sr-only"
+                                />
                                 <span className="material-symbols-outlined text-[18px]">regular_expression</span>
                                 <span className="text-sm font-medium">Regex</span>
                             </label>
                             <label
-                                onClick={() => setCaseSensitive(!caseSensitive)}
-                                className={`inline-flex cursor-pointer select-none items-center gap-2 rounded-lg border px-3 py-1.5 transition-colors ${caseSensitive ? 'border-primary bg-primary/10 text-primary' : 'border-slate-700 bg-[#1a202c] text-slate-300 hover:bg-[#232b3a]'
+                                className={`inline-flex cursor-pointer select-none items-center gap-2 rounded-lg border px-3 py-1.5 transition-colors focus-within:ring-2 focus-within:ring-primary/50 ${caseSensitive ? 'border-primary bg-primary/10 text-primary' : 'border-slate-700 bg-[#1a202c] text-slate-300 hover:bg-[#232b3a]'
                                     }`}
                             >
+                                <input
+                                    type="checkbox"
+                                    aria-label="Case Sensitive"
+                                    checked={caseSensitive}
+                                    onChange={(event) => setCaseSensitive(event.target.checked)}
+                                    className="sr-only"
+                                />
                                 <span className="material-symbols-outlined text-[18px]">match_case</span>
                                 <span className="text-sm font-medium">Case Sensitive</span>
                             </label>
                             <label
-                                onClick={() => setWholeWord(!wholeWord)}
-                                className={`inline-flex cursor-pointer select-none items-center gap-2 rounded-lg border px-3 py-1.5 transition-colors ${wholeWord ? 'border-primary bg-primary/10 text-primary' : 'border-slate-700 bg-[#1a202c] text-slate-300 hover:bg-[#232b3a]'
+                                className={`inline-flex cursor-pointer select-none items-center gap-2 rounded-lg border px-3 py-1.5 transition-colors focus-within:ring-2 focus-within:ring-primary/50 ${isRegex ? 'cursor-not-allowed opacity-50' : wholeWord ? 'border-primary bg-primary/10 text-primary' : 'border-slate-700 bg-[#1a202c] text-slate-300 hover:bg-[#232b3a]'
                                     }`}
                             >
+                                <input
+                                    type="checkbox"
+                                    aria-label="Whole Word"
+                                    checked={wholeWord}
+                                    disabled={isRegex}
+                                    onChange={(event) => setWholeWord(event.target.checked)}
+                                    className="sr-only"
+                                />
                                 <span className="material-symbols-outlined text-[18px]">format_underlined</span>
                                 <span className="text-sm font-medium">Whole Word</span>
                             </label>
@@ -336,11 +394,11 @@ export const GlobalCodeSearch: React.FC<GlobalCodeSearchProps> = ({
                                     <span className="text-xs text-slate-400">Sort by:</span>
                                     <select
                                         value={sortBy}
-                                        onChange={(e) => setSortBy(e.target.value)}
+                                        aria-label="Sort results"
+                                        onChange={(e) => setSortBy(e.target.value as 'relevance' | 'name')}
                                         className="bg-transparent text-sm font-medium text-slate-300 border-none focus:ring-0 p-0 pr-6 cursor-pointer"
                                     >
                                         <option value="relevance">Relevance</option>
-                                        <option value="date">Date Modified</option>
                                         <option value="name">File Name</option>
                                     </select>
                                 </div>

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { MessageSquare, Download, Share2, Info, ArrowDown, FileJson, FileType } from 'lucide-react';
 import { exportSession } from '../../lib/api';
-import { useToast } from '../Toast';
+import { useToast } from '../toastContext';
 import type { Message } from './MessageBubble';
 
 interface ChatHeaderProps {

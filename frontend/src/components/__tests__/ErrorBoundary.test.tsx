@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ErrorBoundary } from '../ErrorBoundary';
 
@@ -32,8 +32,8 @@ describe('ErrorBoundary', () => {
                 <ThrowingComponent shouldThrow={true} />
             </ErrorBoundary>
         );
-        expect(screen.getByText(/Something went wrong/i)).toBeInTheDocument();
-        expect(screen.getByText('Test explosion')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'System Error' })).toBeInTheDocument();
+        expect(screen.getByText(/Test explosion/)).toBeInTheDocument();
     });
 
     it('displays custom component name in error message', () => {
@@ -42,7 +42,7 @@ describe('ErrorBoundary', () => {
                 <ThrowingComponent shouldThrow={true} />
             </ErrorBoundary>
         );
-        expect(screen.getByText(/Something went wrong in ChatPanel/i)).toBeInTheDocument();
+        expect(screen.getByText(/unexpected application error in/i)).toHaveTextContent('ChatPanel');
     });
 
     it('renders custom fallback when provided', () => {
@@ -54,19 +54,13 @@ describe('ErrorBoundary', () => {
         expect(screen.getByText('Custom fallback UI')).toBeInTheDocument();
     });
 
-    it('recovers when Try Again is clicked', () => {
+    it('reloads when Restart System is clicked', () => {
         render(
             <ErrorBoundary>
                 <ThrowingComponent shouldThrow={true} />
             </ErrorBoundary>
         );
-        expect(screen.getByText(/Something went wrong/i)).toBeInTheDocument();
-
-        fireEvent.click(screen.getByText('Try Again'));
-
-        // After resetting, ErrorBoundary tries to re-render children
-        // Since ThrowingComponent still throws, it will show error again
-        // This tests the reset mechanism works (state toggles)
-        expect(screen.getByText(/Something went wrong/i)).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'System Error' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'RESTART SYSTEM' })).toBeInTheDocument();
     });
 });

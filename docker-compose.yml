@@ -1,14 +1,46 @@
-version: '3.8'
+x-app-environment: &app-environment
+  ENV: ${ENV:-development}
+  DEBUG: ${DEBUG:-false}
+  ENABLE_HSTS: ${ENABLE_HSTS:-false}
+  SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in environment}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+  TRUSTED_HOSTS: ${TRUSTED_HOSTS:-localhost,127.0.0.1}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
+  DISTRIBUTED_RATE_LIMITING: ${DISTRIBUTED_RATE_LIMITING:-true}
+  LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10}
+  GIT_HOST_ALLOWLIST: ${GIT_HOST_ALLOWLIST:-github.com,www.github.com}
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  DEFAULT_LLM_PROVIDER: ${DEFAULT_LLM_PROVIDER:-gemini}
+  CHAT_MODEL: ${CHAT_MODEL:-}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-001}
+  JUDGE_MODEL: ${JUDGE_MODEL:-gemini-3.5-flash-lite}
+  ENABLE_RERANKER: ${ENABLE_RERANKER:-true}
+  RERANKER_MODEL: ${RERANKER_MODEL:-cross-encoder/ms-marco-MiniLM-L-6-v2}
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
+  ALLOW_FAKE_PROVIDER: ${ALLOW_FAKE_PROVIDER:-false}
+  GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+  GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+  GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-http://localhost:5173/api/v1/auth/github/callback}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  OTEL_ENDPOINT: ${OTEL_ENDPOINT:-}
+  SQL_ALCHEMY_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+  QDRANT_URL: http://qdrant:6333
+  QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
 
 services:
   migrate:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ${CODERAG_BACKEND_IMAGE:-coderag-backend:local}
+    pull_policy: never
     command: alembic upgrade head
-    environment:
-      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in environment}
-      - SQL_ALCHEMY_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+    environment: *app-environment
     depends_on:
       postgres:
         condition: service_healthy
@@ -16,20 +48,15 @@ services:
       - coderag-network
 
   backend:
+    image: ${CODERAG_BACKEND_IMAGE:-coderag-backend:local}
     build:
       context: .
       dockerfile: Dockerfile
     volumes:
       - data:/app/data
-    environment:
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
-      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in environment}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - SQL_ALCHEMY_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
-      - QDRANT_URL=http://qdrant:6333
-      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000}
+    environment: *app-environment
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests, sys; r=requests.get('http://localhost:8000/ready', timeout=5); sys.exit(0 if r.ok and r.json().get('status') == 'ready' else 1)"]
+      test: ["CMD", "python", "-m", "app.core.probe", "/readyz"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -53,7 +80,9 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "5173:80"
+      # TLS is terminated by a host reverse proxy. Do not expose this port
+      # directly to the Internet in a production deployment.
+      - "127.0.0.1:5173:8080"
     depends_on:
       backend:
         condition: service_healthy
@@ -62,7 +91,7 @@ services:
       - coderag-network
 
   postgres:
-    image: postgres:15-alpine
+    image: postgres:15-alpine3.24
     environment:
       - POSTGRES_USER=${POSTGRES_USER:?POSTGRES_USER must be set}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
@@ -79,7 +108,7 @@ services:
       - coderag-network
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.2.17-alpine3.22
     volumes:
       - redis_data:/data
     healthcheck:
@@ -92,11 +121,11 @@ services:
       - coderag-network
 
   qdrant:
-    image: qdrant/qdrant:v1.8.2
+    image: qdrant/qdrant:v1.20.1
     volumes:
       - qdrant_data:/qdrant/storage
     healthcheck:
-      test: ["CMD", "bash", "-c", "cat < /dev/tcp/localhost/6333"]
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/6333; printf 'GET /readyz HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3; read -r line <&3; [[ $$line == *' 200 '* ]]"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -105,20 +134,17 @@ services:
       - coderag-network
 
   celery-worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ${CODERAG_BACKEND_IMAGE:-coderag-backend:local}
+    pull_policy: never
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.tasks inspect ping -d celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      interval: 60s
+      timeout: 15s
+      start_period: 60s
     command: celery -A app.tasks worker --loglevel=info --concurrency=4
     volumes:
       - data:/app/data
-    environment:
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
-      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in environment}
-      - SQL_ALCHEMY_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
-      - QDRANT_URL=http://qdrant:6333
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - REDIS_URL=redis://redis:6379/0
+    environment: *app-environment
     depends_on:
       postgres:
         condition: service_healthy
@@ -133,15 +159,16 @@ services:
       - coderag-network
 
   celery-beat:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    command: celery -A app.tasks beat --loglevel=info
-    environment:
-      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY must be set in environment}
-      - CELERY_BROKER_URL=redis://redis:6379/0
-      - CELERY_RESULT_BACKEND=redis://redis:6379/1
-      - SQL_ALCHEMY_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER must be set}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:?POSTGRES_DB must be set}
+    image: ${CODERAG_BACKEND_IMAGE:-coderag-backend:local}
+    pull_policy: never
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; from pathlib import Path; os.kill(int(Path('/tmp/beat.pid').read_text()), 0)"]
+      interval: 30s
+      timeout: 5s
+    command: celery -A app.tasks beat --pidfile=/tmp/beat.pid --loglevel=info --schedule=/app/data/celerybeat-schedule
+    volumes:
+      - data:/app/data
+    environment: *app-environment
     depends_on:
       redis:
         condition: service_healthy

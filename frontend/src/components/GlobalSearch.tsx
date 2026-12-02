@@ -29,32 +29,42 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
             setQuery('');
             setResults([]);
             setSelectedIndex(0);
+            setLoading(false);
         }
     }, [isOpen]);
 
     // Search with debounce
     useEffect(() => {
+        if (!isOpen) return;
         if (!query.trim()) {
             setResults([]);
+            setLoading(false);
             return;
         }
 
-        const timer = setTimeout(async () => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(async () => {
             setLoading(true);
             try {
-                const data = await globalSearch(query, isRegex, caseSensitive);
+                const data = await globalSearch(query, isRegex, caseSensitive, controller.signal);
+                if (controller.signal.aborted) return;
                 setResults(data.results || []);
                 setSelectedIndex(0);
             } catch (err) {
-                logger.error('Search failed', err);
-                setResults([]);
+                if (!controller.signal.aborted) {
+                    logger.error('Search failed', err);
+                    setResults([]);
+                }
             } finally {
-                setLoading(false);
+                if (!controller.signal.aborted) setLoading(false);
             }
         }, 300);
 
-        return () => clearTimeout(timer);
-    }, [query, isRegex, caseSensitive]);
+        return () => {
+            window.clearTimeout(timer);
+            controller.abort();
+        };
+    }, [isOpen, query, isRegex, caseSensitive]);
 
     // Keyboard navigation
     const handleKeyDown = useCallback((e: React.KeyboardEvent) => {

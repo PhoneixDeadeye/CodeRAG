@@ -1,0 +1,189 @@
+{
+  "dataset_chunks": 389,
+  "total_test_queries": 12,
+  "retrieval_metrics": {
+    "Recall@1": 0.5,
+    "Recall@3": 0.6667,
+    "Recall@5": 0.75,
+    "Recall@10": 1.0,
+    "MRR": 0.6253
+  },
+  "latency_metrics_ms": {
+    "mean": 1.39,
+    "median_p50": 0.68,
+    "p95": 9.14,
+    "min": 0.49,
+    "max": 9.14
+  },
+  "query_details": [
+    {
+      "query": "How is JWT token created, decoded and refreshed?",
+      "expected": [
+        "auth.py"
+      ],
+      "first_match_rank": 1,
+      "reciprocal_rank": 1.0,
+      "latency_ms": 9.14,
+      "top_3_retrieved": [
+        "auth.py",
+        "rag_eval.py",
+        "auth.py"
+      ]
+    },
+    {
+      "query": "How is database session managed with async SQLite and SQLAlchemy?",
+      "expected": [
+        "database.py"
+      ],
+      "first_match_rank": 1,
+      "reciprocal_rank": 1.0,
+      "latency_ms": 0.83,
+      "top_3_retrieved": [
+        "database.py",
+        "database.py",
+        "main.py"
+      ]
+    },
+    {
+      "query": "Where is secret redaction implemented for AWS keys and tokens?",
+      "expected": [
+        "ingest.py"
+      ],
+      "first_match_rank": 9,
+      "reciprocal_rank": 0.1111,
+      "latency_ms": 0.73,
+      "top_3_retrieved": [
+        "auth.py",
+        "settings_router.py",
+        "env_validator.py"
+      ]
+    },
+    {
+      "query": "How is hybrid retrieval combining BM25 and vector search configured?",
+      "expected": [
+        "rag_engine.py"
+      ],
+      "first_match_rank": 1,
+      "reciprocal_rank": 1.0,
+      "latency_ms": 0.64,
+      "top_3_retrieved": [
+        "rag_engine.py",
+        "rag_engine.py",
+        "rag_eval.py"
+      ]
+    },
+    {
+      "query": "How are Prometheus metrics and request durations tracked?",
+      "expected": [
+        "metrics.py"
+      ],
+      "first_match_rank": 1,
+      "reciprocal_rank": 1.0,
+      "latency_ms": 0.91,
+      "top_3_retrieved": [
+        "metrics.py",
+        "metrics.py",
+        "rag_eval.py"
+      ]
+    },
+    {
+      "query": "How is SSRF protection enforced on git repository URLs?",
+      "expected": [
+        "security.py",
+        "utils.py"
+      ],
+      "first_match_rank": 6,
+      "reciprocal_rank": 0.1667,
+      "latency_ms": 0.62,
+      "top_3_retrieved": [
+        "rag_eval.py",
+        "rag_engine.py",
+        "ingest.py"
+      ]
+    },
+    {
+      "query": "What endpoints handle chat streaming with Server-Sent Events (SSE)?",
+      "expected": [
+        "streaming.py"
+      ],
+      "first_match_rank": 1,
+      "reciprocal_rank": 1.0,
+      "latency_ms": 0.74,
+      "top_3_retrieved": [
+        "streaming.py",
+        "rag_engine.py",
+        "streaming.py"
+      ]
+    },
+    {
+      "query": "How are API rate limits checked using sliding window or fixed window?",
+      "expected": [
+        "rate_limiter.py"
+      ],
+      "first_match_rank": 4,
+      "reciprocal_rank": 0.25,
+      "latency_ms": 0.81,
+      "top_3_retrieved": [
+        "rag_eval.py",
+        "auth.py",
+        "main.py"
+      ]
+    },
+    {
+      "query": "Where are global exception handlers and HTTP error models defined?",
+      "expected": [
+        "errors.py"
+      ],
+      "first_match_rank": 2,
+      "reciprocal_rank": 0.5,
+      "latency_ms": 0.62,
+      "top_3_retrieved": [
+        "rag_eval.py",
+        "errors.py",
+        "errors.py"
+      ]
+    },
+    {
+      "query": "How is repository diff comparison analyzed by LLM?",
+      "expected": [
+        "diff.py"
+      ],
+      "first_match_rank": 3,
+      "reciprocal_rank": 0.3333,
+      "latency_ms": 0.49,
+      "top_3_retrieved": [
+        "rag_eval.py",
+        "main.py",
+        "diff.py"
+      ]
+    },
+    {
+      "query": "How does RAG evaluation calculate faithfulness and answer relevance?",
+      "expected": [
+        "rag_eval.py"
+      ],
+      "first_match_rank": 1,
+      "reciprocal_rank": 1.0,
+      "latency_ms": 0.57,
+      "top_3_retrieved": [
+        "rag_eval.py",
+        "rag_eval.py",
+        "rag_eval.py"
+      ]
+    },
+    {
+      "query": "What settings and environment variables are loaded for the application?",
+      "expected": [
+        "config.py"
+      ],
+      "first_match_rank": 7,
+      "reciprocal_rank": 0.1429,
+      "latency_ms": 0.61,
+      "top_3_retrieved": [
+        "env_validator.py",
+        "env.py",
+        "rag_eval.py"
+      ]
+    }
+  ]
+}

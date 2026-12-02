@@ -1,5 +1,7 @@
+from app.core.db_types import UTCNaiveTimestamp
 from sqlalchemy import (
     Column,
+    CheckConstraint,
     Integer,
     String,
     Boolean,
@@ -91,7 +93,7 @@ class Organization(Base):
     name = Column(String, nullable=False)
     subscription_id = Column(String, ForeignKey("subscriptions.id"), nullable=True)
     settings_json = Column(JSON, nullable=True, default=dict)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
 
     users = relationship("User", back_populates="organization")
     repositories = relationship("Repository", back_populates="organization")
@@ -120,7 +122,7 @@ class User(Base):
     preferred_llm_provider = Column(
         String, default="gemini"
     )  # gemini, openai, anthropic
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
 
     organization = relationship("Organization", back_populates="users")
     repositories = relationship("Repository", back_populates="owner")
@@ -142,10 +144,10 @@ class RefreshToken(Base):
     token_hash = Column(String, nullable=False, unique=True, index=True)
     jti = Column(String, nullable=False, unique=True, index=True)
     issued_at = Column(
-        DateTime, default=lambda: datetime.now(timezone.utc), nullable=False
+        UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc), nullable=False
     )
-    expires_at = Column(DateTime, nullable=False, index=True)
-    revoked_at = Column(DateTime, nullable=True, index=True)
+    expires_at = Column(UTCNaiveTimestamp, nullable=False, index=True)
+    revoked_at = Column(UTCNaiveTimestamp, nullable=True, index=True)
     replaced_by_jti = Column(String, nullable=True)
     user_agent = Column(String, nullable=True)
     ip_address = Column(String, nullable=True)
@@ -153,17 +155,33 @@ class RefreshToken(Base):
     user = relationship("User", back_populates="refresh_tokens")
 
 
+class GuestIdentity(Base):
+    __tablename__ = "guest_identities"
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    generation = Column(Integer, nullable=False, default=1)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class Repository(Base):
     __tablename__ = "repositories"
+    __table_args__ = (
+        CheckConstraint(
+            "(user_id IS NULL) <> (guest_id IS NULL)", name="exactly_one_owner"
+        ),
+    )
 
     id = Column(String, primary_key=True, default=generate_uuid)
     organization_id = Column(
         String, ForeignKey("organizations.id"), index=True, nullable=True
     )
     user_id = Column(String, ForeignKey("users.id"), index=True)
+    guest_id = Column(String, ForeignKey("guest_identities.id"), index=True)
     name = Column(String)
     url = Column(String)
     local_path = Column(String)  # Path to cloned repo
+    # Immutable source revision used to build the current vector index.
+    source_revision = Column(String(64), nullable=True, index=True)
     vector_collection_name = Column(
         String
     )  # Qdrant collection name (formerly vector_db_path)
@@ -171,12 +189,12 @@ class Repository(Base):
     github_token_id = Column(String, ForeignKey("github_tokens.id"), nullable=True)
     status = Column(
         String, default="pending", index=True
-    )  # pending, cloning, indexing, ready, failed
+    )  # pending/queued, cloning/indexing, ready, archived, failed or cleanup state
     created_at = Column(
-        DateTime, default=lambda: datetime.now(timezone.utc), index=True
+        UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc), index=True
     )
     updated_at = Column(
-        DateTime,
+        UTCNaiveTimestamp,
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
         index=True,
@@ -198,9 +216,9 @@ class ChatSession(Base):
     user_id = Column(String, ForeignKey("users.id"), index=True)
     repo_id = Column(String, ForeignKey("repositories.id"), nullable=True, index=True)
     name = Column(String)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(
-        DateTime,
+        UTCNaiveTimestamp,
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
@@ -222,7 +240,7 @@ class ChatMessage(Base):
     content = Column(Text)
     sources = Column(JSON, nullable=True)
     created_at = Column(
-        DateTime, default=lambda: datetime.now(timezone.utc), index=True
+        UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc), index=True
     )
 
     session = relationship("ChatSession", back_populates="messages")
@@ -238,7 +256,7 @@ class UsageLog(Base):
     user_id = Column(String, ForeignKey("users.id"), index=True)
     event_type = Column(String)  # chat, ingest
     details = Column(String)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
 
     organization = relationship("Organization", back_populates="usage_logs")
     user = relationship("User", back_populates="usage_logs")
@@ -256,7 +274,7 @@ class Feedback(Base):
     answer = Column(Text)
     rating = Column(Integer)
     comment = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
 
     organization = relationship("Organization", back_populates="feedback")
     user = relationship("User", back_populates="feedback")
@@ -275,8 +293,8 @@ class APIKey(Base):
     user_id = Column(String, ForeignKey("users.id"), index=True)
     name = Column(String)
     is_revoked = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    expires_at = Column(DateTime, nullable=True)
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
+    expires_at = Column(UTCNaiveTimestamp, nullable=True)
 
     organization = relationship("Organization", back_populates="api_keys")
     user = relationship("User", back_populates="api_keys")
@@ -299,7 +317,7 @@ class SubscriptionPlan(Base):
     price_cents = Column(Integer, default=0)  # 0 = free
     is_active = Column(Boolean, default=True)
     features_json = Column(JSON, nullable=True, default=dict)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
 
     subscriptions = relationship("Subscription", back_populates="plan")
 
@@ -316,11 +334,11 @@ class Subscription(Base):
         String, default="active", index=True
     )  # active, canceled, past_due, trialing
     stripe_subscription_id = Column(String, unique=True, nullable=True)
-    current_period_start = Column(DateTime, nullable=True)
-    current_period_end = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    current_period_start = Column(UTCNaiveTimestamp, nullable=True)
+    current_period_end = Column(UTCNaiveTimestamp, nullable=True)
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(
-        DateTime,
+        UTCNaiveTimestamp,
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
@@ -342,7 +360,7 @@ class UsageMetric(Base):
     value = Column(Float, nullable=False, default=0)
     metadata_json = Column(JSON, nullable=True)
     recorded_at = Column(
-        DateTime, default=lambda: datetime.now(timezone.utc), index=True
+        UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc), index=True
     )
 
     organization = relationship("Organization", back_populates="usage_metrics")
@@ -361,9 +379,9 @@ class Invoice(Base):
         String, default="draft", index=True
     )  # draft, open, paid, void, uncollectable
     stripe_invoice_id = Column(String, unique=True, nullable=True)
-    period_start = Column(DateTime, nullable=True)
-    period_end = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    period_start = Column(UTCNaiveTimestamp, nullable=True)
+    period_end = Column(UTCNaiveTimestamp, nullable=True)
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
 
     organization = relationship("Organization", back_populates="invoices")
     subscription = relationship("Subscription", back_populates="invoices")
@@ -378,8 +396,8 @@ class GitHubToken(Base):
     refresh_token = Column(Text, nullable=True)
     github_username = Column(String, nullable=True)
     scopes = Column(String, nullable=True)  # comma-separated scopes
-    expires_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    expires_at = Column(UTCNaiveTimestamp, nullable=True)
+    created_at = Column(UTCNaiveTimestamp, default=lambda: datetime.now(timezone.utc))
 
     user = relationship("User", back_populates="github_tokens")
     repositories = relationship("Repository", back_populates="github_token")
@@ -403,26 +421,47 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             await session.close()
 
 
+async def recover_stale_repositories(session, *, now=None) -> tuple[int, int]:
+    """Requeue one stale worker loss; fail jobs that remain stuck after recovery."""
+    from sqlalchemy import update
+
+    now = now or datetime.now(timezone.utc)
+    stale_before = now - timedelta(days=1)
+    retry_deadline = now - timedelta(days=2)
+    active_states = ["cloning", "indexing"]
+
+    requeued = await session.execute(
+        update(Repository)
+        .where(
+            Repository.status.in_(active_states),
+            Repository.updated_at < stale_before,
+            Repository.created_at >= retry_deadline,
+        )
+        .values(status="pending", updated_at=now)
+    )
+    failed = await session.execute(
+        update(Repository)
+        .where(
+            Repository.status.in_(active_states),
+            Repository.updated_at < stale_before,
+            Repository.created_at < retry_deadline,
+        )
+        .values(status="failed", updated_at=now)
+    )
+    await session.commit()
+    return requeued.rowcount or 0, failed.rowcount or 0
+
+
 async def recover_stale_repos_async():
-    """Reset stale repo statuses."""
+    """Requeue stale worker losses once, then fail jobs still stuck a day later."""
     async with AsyncSessionLocal() as session:
         try:
-            # Do not fail active Celery jobs during a rolling API restart. Only
-            # recover work that has had no status update for a full day.
-            from sqlalchemy import update
-
-            stale_before = datetime.now(timezone.utc) - timedelta(days=1)
-
-            stmt = (
-                update(Repository)
-                .where(
-                    Repository.status.in_(["cloning", "indexing"]),
-                    Repository.updated_at < stale_before,
-                )
-                .values(status="failed")
+            requeued, failed = await recover_stale_repositories(session)
+            logger.info(
+                "Recovered stale repositories: requeued=%s failed=%s",
+                requeued,
+                failed,
             )
-            await session.execute(stmt)
-            await session.commit()
-            logger.info("Recovered stale repositories.")
         except Exception as e:
-            logger.error(f"Error recovering stale repos: {e}")
+            logger.error("Error recovering stale repos: %s", type(e).__name__)
+            await session.rollback()

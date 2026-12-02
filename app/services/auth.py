@@ -1,13 +1,15 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Any, Dict
-from jose import JWTError, jwt
+import jwt
 from passlib.context import CryptContext
-from fastapi import Depends, HTTPException, status, Header
+from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import APIKey, get_db, User
+from app.services.guest_identity import credential
+from app.core.database import GuestIdentity
 import logging
 import hashlib
 import secrets
@@ -52,7 +54,7 @@ def get_refresh_token_claims(token: str) -> Optional[Dict[str, Any]]:
         if payload.get("type") != "refresh":
             return None
         return payload
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
 
 
@@ -119,10 +121,14 @@ async def _get_user_for_token(token: str, db: AsyncSession) -> Optional[User]:
 
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        # Earlier access tokens lacked a type and remain valid for their
+        # original one-hour lifetime. Refresh tokens always carry a type.
+        if payload.get("type", "access") != "access":
+            return None
         email: Optional[str] = payload.get("sub")
         if not email:
             return None
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
 
     result = await db.execute(select(User).filter(User.email == email))
@@ -137,7 +143,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
         expire = datetime.now(timezone.utc) + timedelta(
             minutes=ACCESS_TOKEN_EXPIRE_MINUTES
         )
-    to_encode.update({"exp": expire})
+    to_encode.update({"exp": expire, "type": "access"})
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
@@ -179,7 +185,7 @@ async def get_optional_user(
 
 
 def get_guest_session_id(
-    x_guest_session_id: Optional[str] = Header(None, alias="X-Guest-Session-ID"),
+    guest: GuestIdentity | None = Depends(credential),
 ) -> Optional[str]:
-    """Extract guest session ID from request header."""
-    return x_guest_session_id
+    """Return the server-verified guest principal."""
+    return guest.id if guest else None

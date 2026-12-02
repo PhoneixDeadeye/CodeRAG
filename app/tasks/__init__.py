@@ -16,6 +16,7 @@ celery_app = Celery(
     include=[
         "app.tasks.ingest_task",
         "app.tasks.analytics_task",
+        "app.tasks.guest_cleanup",
     ],
 )
 
@@ -45,9 +46,17 @@ celery_app.conf.update(
     },
     # Beat schedule for periodic tasks
     beat_schedule={
+        "purge-expired-guests": {
+            "task": "app.tasks.guest_cleanup.cleanup_expired",
+            "schedule": 600.0,
+        },
         "cleanup-stale-repos": {
             "task": "app.tasks.ingest_task.cleanup_stale_repos_task",
             "schedule": 3600.0,  # Every hour
+        },
+        "dispatch-pending-repos": {
+            "task": "app.tasks.ingest_task.dispatch_pending_repositories_task",
+            "schedule": 30.0,
         },
         "generate-daily-usage-report": {
             "task": "app.tasks.analytics_task.generate_usage_report",

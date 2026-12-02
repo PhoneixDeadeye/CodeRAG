@@ -1,5 +1,5 @@
 # Multi-stage build for optimized production image
-FROM python:3.11-slim as builder
+FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c AS builder
 
 WORKDIR /app
 
@@ -12,11 +12,11 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements and install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+COPY requirements-linux.lock .
+RUN pip install --no-cache-dir --user --require-hashes -r requirements-linux.lock
 
 # Production stage
-FROM python:3.11-slim
+FROM python:3.11-slim@sha256:61e01f72680f86a5279ad510818ab7b2ee9f049822589d4e34e33e044360356c
 
 # Create non-root user for security
 RUN useradd -m -u 1000 coderag && \
@@ -30,7 +30,8 @@ WORKDIR /app
 COPY --from=builder /root/.local /home/coderag/.local
 
 # Copy application code
-COPY --chown=coderag:coderag . .
+COPY app ./app
+COPY alembic.ini .
 
 # Set environment variables
 ENV PATH=/home/coderag/.local/bin:$PATH \
@@ -39,17 +40,17 @@ ENV PATH=/home/coderag/.local/bin:$PATH \
     LOG_LEVEL=INFO
 
 # Create data directory with proper permissions
-RUN mkdir -p /app/data && chown -R coderag:coderag /app/data
+RUN mkdir -p /app/data /app/logs && chown coderag:coderag /app/data /app/logs
 
 # Switch to non-root user
 USER coderag
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD python -c "import requests; requests.get('http://localhost:8000/health', timeout=5)"
+    CMD python -m app.core.probe /healthz
 
 # Expose port
 EXPOSE 8000
 
 # Start server with production settings
-CMD ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4", "--log-level", "info"]
+CMD ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4", "--log-level", "info", "--proxy-headers", "--forwarded-allow-ips=*"]

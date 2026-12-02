@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { dismissWelcomeTour } from './helpers';
 
 /**
  * Chat E2E Tests
@@ -9,86 +10,74 @@ test.beforeEach(async ({ page }) => {
     await page.goto('/');
     // Wait for app to load
     await page.waitForLoadState('networkidle');
+    await dismissWelcomeTour(page);
 });
 
 test.describe('Chat Interface', () => {
 
     test('should display chat interface', async ({ page }) => {
         // Chat input should be visible
-        const chatInput = page.getByPlaceholder(/ask|type|question|message/i);
+        const chatInput = page.getByPlaceholder('ENTER_COMMAND_OR_QUERY...');
         await expect(chatInput).toBeVisible({ timeout: 10000 });
     });
 
     test('should have send button', async ({ page }) => {
         // Send button should be present
-        const sendButton = page.getByRole('button', { name: /send/i });
+        const sendButton = page.getByTitle('EXECUTE (ENTER)');
         await expect(sendButton).toBeVisible({ timeout: 10000 });
     });
 
     test('should show placeholder when no messages', async ({ page }) => {
         // Look for empty state or placeholder
-        const placeholder = page.getByText(/start|ask|welcome|hello/i);
+        const placeholder = page.getByRole('heading', { name: 'Ready to analyze your code?' });
         await expect(placeholder).toBeVisible({ timeout: 10000 });
     });
 
     test('should allow typing in chat input', async ({ page }) => {
-        const chatInput = page.getByPlaceholder(/ask|type|question|message/i);
+        const chatInput = page.getByPlaceholder('ENTER_COMMAND_OR_QUERY...');
 
         await chatInput.fill('Hello, how does authentication work?');
         await expect(chatInput).toHaveValue('Hello, how does authentication work?');
     });
 
     test('should not send empty message', async ({ page }) => {
-        const chatInput = page.getByPlaceholder(/ask|type|question|message/i);
-        const sendButton = page.getByRole('button', { name: /send/i });
+        const chatInput = page.getByPlaceholder('ENTER_COMMAND_OR_QUERY...');
+        const sendButton = page.getByTitle('EXECUTE (ENTER)');
 
         await chatInput.fill('');
-        // Button should be disabled or clicking should do nothing
-        if (await sendButton.isEnabled()) {
-            await sendButton.click();
-            // Message list count should remain same - hard to verify without knowing initial state
-            // But usually input should remain empty and no new spinner
-        } else {
-            expect(await sendButton.isDisabled()).toBe(true);
-        }
+        await expect(sendButton).toBeDisabled();
     });
 
+    test('keyboard shortcut help opens and closes from the keyboard', async ({ page }) => {
+        await page.keyboard.press('?');
+        const shortcutsHeading = page.getByRole('heading', { name: 'SHORTCUT_COMMANDS' });
+        await expect(shortcutsHeading).toBeVisible();
 
-    test('should show keyboard shortcuts hint', async ({ page }) => {
-        // Press ? or look for shortcuts hint
+        await page.keyboard.press('Escape');
+        await expect(shortcutsHeading).toBeHidden();
+    });
+
+    test('question mark does not open shortcuts while typing', async ({ page }) => {
+        const chatInput = page.getByPlaceholder('ENTER_COMMAND_OR_QUERY...');
+        await chatInput.focus();
         await page.keyboard.press('?');
 
-        // Should show keyboard shortcuts modal or the hint should be visible
-        const shortcutsModal = page.getByText(/keyboard shortcuts|shortcuts/i);
-        // This may or may not appear based on implementation
+        await expect(chatInput).toHaveValue('?');
+        await expect(page.getByRole('heading', { name: 'SHORTCUT_COMMANDS' })).toBeHidden();
     });
 });
 
 test.describe('Chat with Repository', () => {
-    test.skip('should show message when no repository is ingested', async ({ page }) => {
-        const chatInput = page.getByPlaceholder(/ask|type|question|message/i);
-
-        // Try to send a message
+    test('shows an actionable error when no repository is available', async ({ page }) => {
+        const chatInput = page.getByPlaceholder('ENTER_COMMAND_OR_QUERY...');
         await chatInput.fill('What is this codebase about?');
-        const sendButton = page.getByRole('button', { name: /send/i });
+        const sendButton = page.getByTitle('EXECUTE (ENTER)');
         await expect(sendButton).toBeEnabled();
         await sendButton.click();
 
-        // Should either work (if repos exist) or show a message about ingesting
-        await page.waitForTimeout(2000);
-
-        // Check for either a response or an error message about repos
-        // Check for either a response or an error message about repos
-        const response = page.locator('[data-testid="chat-message"], .message, .response');
-        const noRepoMessage = page.getByText(/ingest|repository|no repo/i);
-        const errorMessage = page.locator('.text-red-400');
-
-        // One of these should be visible
-        const hasResponse = await response.count() > 0;
-        const hasNoRepoMessage = await noRepoMessage.isVisible().catch(() => false);
-        const hasErrorMessage = await errorMessage.isVisible().catch(() => false);
-
-        expect(hasResponse || hasNoRepoMessage || hasErrorMessage).toBe(true);
+        await expect(page.getByText(/no repository available|ingest a repository/i)).toBeVisible({
+            timeout: 10_000,
+        });
     });
 });
 
@@ -105,9 +94,9 @@ test.describe('Chat Streaming', () => {
             failOnStatusCode: false
         });
 
-        // Endpoint should exist and process request (200) or return valid error (400/404/422/500)
-        // It should NOT return 405 (Method Not Allowed)
-        expect([200, 400, 404, 422, 500]).toContain(response.status());
+        // The route may reject this unauthenticated request, but server errors
+        // are not treated as successful endpoint behavior.
+        expect([200, 400, 401]).toContain(response.status());
 
         // If successful, content type should be event-stream
         if (response.status() === 200) {

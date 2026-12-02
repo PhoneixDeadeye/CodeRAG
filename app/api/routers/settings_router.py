@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/v1/settings", tags=["Settings"])
 class ProfileResponse(BaseModel):
     id: str
     email: str
-    role: str
+    organization_role: str
     is_active: bool
     github_id: Optional[str] = None
     avatar_url: Optional[str] = None
@@ -82,7 +82,7 @@ async def get_profile(
     return ProfileResponse(
         id=current_user.id,
         email=current_user.email,
-        role=current_user.role or "member",
+        organization_role=current_user.organization_role or "member",
         is_active=current_user.is_active,
         github_id=current_user.github_id,
         avatar_url=current_user.avatar_url,
@@ -118,7 +118,7 @@ async def update_profile(
     return ProfileResponse(
         id=current_user.id,
         email=current_user.email,
-        role=current_user.role or "member",
+        organization_role=current_user.organization_role or "member",
         is_active=current_user.is_active,
         github_id=current_user.github_id,
         avatar_url=current_user.avatar_url,

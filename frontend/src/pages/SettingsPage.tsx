@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import axios from 'axios'
+import { getApiErrorMessage } from '../lib/errors'
 
 const API = import.meta.env.VITE_API_URL?.replace(/\/$/, '') || ''
 
@@ -69,8 +70,8 @@ export default function SettingsPage() {
       await axios.patch(`${API}/api/v1/settings/preferences`, { preferred_llm_provider: provider }, { headers })
       setProfile(prev => prev ? { ...prev, preferred_llm_provider: provider } : prev)
       showNotification(`LLM provider set to ${provider}`)
-    } catch (err: any) {
-      showNotification(err.response?.data?.detail || 'Failed to update')
+    } catch (err: unknown) {
+      showNotification(getApiErrorMessage(err, 'Failed to update'))
     } finally {
       setSaving(false)
     }
@@ -81,15 +82,15 @@ export default function SettingsPage() {
     try {
       const res = await axios.post(
         `${API}/api/v1/settings/api-keys`,
-        { name: newKeyName, expires_in_days: 90 },
+        { name: newKeyName.trim(), expires_in_days: 90 },
         { headers },
       )
       setCreatedKey(res.data.key)
       setNewKeyName('')
       fetchAll()
       showNotification('API key created! Copy it now — it won\'t be shown again.')
-    } catch (err: any) {
-      showNotification(err.response?.data?.detail || 'Failed to create key')
+    } catch (err: unknown) {
+      showNotification(getApiErrorMessage(err, 'Failed to create key'))
     }
   }
 
@@ -99,8 +100,23 @@ export default function SettingsPage() {
       await axios.delete(`${API}/api/v1/settings/api-keys/${keyId}`, { headers })
       setApiKeys(prev => prev.map(k => k.id === keyId ? { ...k, is_revoked: true } : k))
       showNotification('API key revoked')
-    } catch (err: any) {
-      showNotification(err.response?.data?.detail || 'Failed to revoke')
+    } catch (err: unknown) {
+      showNotification(getApiErrorMessage(err, 'Failed to revoke'))
+    }
+  }
+
+  async function connectGitHub() {
+    try {
+      setSaving(true)
+      const response = await axios.post(
+        `${API}/api/v1/auth/github/connect`,
+        undefined,
+        { headers },
+      )
+      window.location.assign(response.data.authorization_url)
+    } catch (err: unknown) {
+      showNotification(getApiErrorMessage(err, 'Failed to start GitHub connection'))
+      setSaving(false)
     }
   }
 
@@ -133,6 +149,8 @@ export default function SettingsPage() {
       {/* Notification Toast */}
       {notification && (
         <motion.div
+          role="status"
+          aria-live="polite"
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0 }}
@@ -158,11 +176,13 @@ export default function SettingsPage() {
       </h1>
 
       {/* Tab Navigation */}
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
+      <div role="group" aria-label="Settings sections" style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
         {tabs.map((tab) => (
           <button
             key={tab.key}
+            type="button"
             onClick={() => setActiveTab(tab.key)}
+            aria-pressed={activeTab === tab.key}
             style={{
               padding: '0.5rem 1rem',
               borderRadius: '10px',
@@ -185,16 +205,16 @@ export default function SettingsPage() {
           <h2 style={{ fontSize: '1.1rem', fontWeight: 600, color: '#e0e0ff', marginBottom: '1rem' }}>Profile</h2>
           <div style={{ display: 'grid', gap: '1rem' }}>
             <div>
-              <label style={{ fontSize: '0.8rem', color: '#7788aa', display: 'block', marginBottom: '0.3rem' }}>Email</label>
-              <input disabled value={profile.email} style={inputStyle} />
+              <label htmlFor="settings-email" style={{ fontSize: '0.8rem', color: '#7788aa', display: 'block', marginBottom: '0.3rem' }}>Email</label>
+              <input id="settings-email" disabled value={profile.email} style={inputStyle} />
             </div>
             <div>
-              <label style={{ fontSize: '0.8rem', color: '#7788aa', display: 'block', marginBottom: '0.3rem' }}>Role</label>
-              <input disabled value={profile.organization_role} style={inputStyle} />
+              <label htmlFor="settings-role" style={{ fontSize: '0.8rem', color: '#7788aa', display: 'block', marginBottom: '0.3rem' }}>Role</label>
+              <input id="settings-role" disabled value={profile.organization_role} style={inputStyle} />
             </div>
             <div>
-              <label style={{ fontSize: '0.8rem', color: '#7788aa', display: 'block', marginBottom: '0.3rem' }}>Member Since</label>
-              <input disabled value={profile.created_at ? new Date(profile.created_at).toLocaleDateString() : '—'} style={inputStyle} />
+              <label htmlFor="settings-created-at" style={{ fontSize: '0.8rem', color: '#7788aa', display: 'block', marginBottom: '0.3rem' }}>Member Since</label>
+              <input id="settings-created-at" disabled value={profile.created_at ? new Date(profile.created_at).toLocaleDateString() : '—'} style={inputStyle} />
             </div>
           </div>
         </div>
@@ -254,6 +274,7 @@ export default function SettingsPage() {
           <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1.5rem', maxWidth: '500px' }}>
             <input
               type="text"
+              aria-label="API key name"
               placeholder="Key name (e.g., CI/CD Pipeline)"
               value={newKeyName}
               onChange={(e) => setNewKeyName(e.target.value)}
@@ -303,7 +324,14 @@ export default function SettingsPage() {
                 {createdKey}
               </code>
               <button
-                onClick={() => { navigator.clipboard.writeText(createdKey); showNotification('Copied!') }}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(createdKey)
+                    showNotification('Copied!')
+                  } catch {
+                    showNotification('Unable to copy the key. Select and copy it manually.')
+                  }
+                }}
                 style={{
                   marginTop: '0.5rem',
                   padding: '0.3rem 0.75rem',
@@ -414,7 +442,8 @@ export default function SettingsPage() {
             <motion.button
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
-              onClick={() => { window.location.href = `${API}/api/v1/auth/github/login` }}
+              onClick={connectGitHub}
+              disabled={saving}
               style={{
                 display: 'flex',
                 alignItems: 'center',

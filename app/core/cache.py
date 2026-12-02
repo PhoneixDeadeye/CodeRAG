@@ -9,8 +9,10 @@ from functools import wraps
 import hashlib
 import json
 import logging
+import threading
 
 logger = logging.getLogger(__name__)
+_CACHE_MISS = object()
 
 
 class SimpleCache:
@@ -25,27 +27,29 @@ class SimpleCache:
         """
         self._cache = {}
         self._default_ttl = default_ttl
+        self._lock = threading.RLock()
 
     def _generate_key(self, *args, **kwargs) -> str:
         """Generate cache key from function arguments."""
         key_data = {"args": args, "kwargs": sorted(kwargs.items())}
         key_str = json.dumps(key_data, sort_keys=True, default=str)
-        return hashlib.md5(key_str.encode()).hexdigest()
+        return hashlib.sha256(key_str.encode()).hexdigest()
 
-    def get(self, key: str) -> Optional[Any]:
+    def get(self, key: str, default: Any = None) -> Optional[Any]:
         """Get value from cache if not expired."""
-        if key in self._cache:
-            value, expiry = self._cache[key]
-            if time.time() < expiry:
-                logger.debug(f"Cache HIT: {key[:8]}...")
-                return value
-            else:
-                # Expired, remove it
-                logger.debug(f"Cache EXPIRED: {key[:8]}...")
-                del self._cache[key]
+        with self._lock:
+            if key in self._cache:
+                value, expiry = self._cache[key]
+                if time.time() < expiry:
+                    logger.debug(f"Cache HIT: {key[:8]}...")
+                    return value
+                else:
+                    # Expired, remove it
+                    logger.debug(f"Cache EXPIRED: {key[:8]}...")
+                    del self._cache[key]
 
         logger.debug(f"Cache MISS: {key[:8]}...")
-        return None
+        return default
 
     def set(self, key: str, value: Any, ttl: Optional[int] = None):
         """Set value in cache with TTL."""
@@ -53,46 +57,51 @@ class SimpleCache:
             ttl = self._default_ttl
 
         expiry = time.time() + ttl
-        self._cache[key] = (value, expiry)
+        with self._lock:
+            self._cache[key] = (value, expiry)
         logger.debug(f"Cache SET: {key[:8]}... (TTL: {ttl}s)")
 
     def delete(self, key: str):
         """Delete value from cache."""
-        if key in self._cache:
-            del self._cache[key]
-            logger.debug(f"Cache DELETE: {key[:8]}...")
+        with self._lock:
+            if key in self._cache:
+                del self._cache[key]
+                logger.debug(f"Cache DELETE: {key[:8]}...")
 
     def clear(self):
         """Clear entire cache."""
-        count = len(self._cache)
-        self._cache.clear()
+        with self._lock:
+            count = len(self._cache)
+            self._cache.clear()
         logger.info(f"Cache cleared ({count} items)")
 
     def cleanup(self):
         """Remove expired entries."""
         now = time.time()
-        expired_keys = [
-            key for key, (_, expiry) in self._cache.items() if now >= expiry
-        ]
+        with self._lock:
+            expired_keys = [
+                key for key, (_, expiry) in self._cache.items() if now >= expiry
+            ]
 
-        for key in expired_keys:
-            del self._cache[key]
+            for key in expired_keys:
+                del self._cache[key]
 
         if expired_keys:
             logger.info(f"Cache cleanup: removed {len(expired_keys)} expired items")
 
     def stats(self) -> dict:
         """Get cache statistics."""
-        now = time.time()
-        active = sum(1 for _, expiry in self._cache.values() if now < expiry)
-        expired = len(self._cache) - active
+        with self._lock:
+            now = time.time()
+            active = sum(1 for _, expiry in self._cache.values() if now < expiry)
+            expired = len(self._cache) - active
 
-        return {
-            "total_items": len(self._cache),
-            "active_items": active,
-            "expired_items": expired,
-            "memory_estimate_kb": len(str(self._cache)) / 1024,
-        }
+            return {
+                "total_items": len(self._cache),
+                "active_items": active,
+                "expired_items": expired,
+                "memory_estimate_kb": len(str(self._cache)) / 1024,
+            }
 
 
 # Global cache instance
@@ -123,8 +132,8 @@ def cached(ttl: Optional[int] = None, key_prefix: str = ""):
             )
 
             # Try to get from cache
-            cached_value = _global_cache.get(cache_key)
-            if cached_value is not None:
+            cached_value = _global_cache.get(cache_key, _CACHE_MISS)
+            if cached_value is not _CACHE_MISS:
                 return cached_value
 
             # Not in cache, execute function
