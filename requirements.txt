@@ -49,7 +49,7 @@ bcrypt==4.0.1
 cryptography==50.0.2
 
 # Resilience
-tenacity==8.5.0
+tenacity==9.2.1
 
 # Configuration
 python-dotenv==1.2.2
