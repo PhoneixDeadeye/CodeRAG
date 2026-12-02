@@ -38,7 +38,7 @@ aiofiles==24.1.0
 # Database
 sqlalchemy==2.0.46
 alembic==1.16.4
-psycopg2-binary==2.9.11
+psycopg2-binary==2.9.13
 asyncpg==0.31.0
 aiosqlite==0.21.0
 
